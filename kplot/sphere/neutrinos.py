@@ -74,6 +74,7 @@ from ..utils.surface import GEOMETRY, Surface, run, save_centers, stack
 
 DEFAULT_RADIUS = 300.0
 DEFAULT_JOBNAME = "bns"
+EPS_MIN_MEV     = 0.5 # minimum avg. energy to guard
 
 # Species labels matching AthenaK's M1 ordering
 SPECIES  = ['nue', 'nua', 'nux', 'anux']
@@ -154,10 +155,13 @@ def _compute(s: Surface, ctx: None) -> dict:
     # luminosity.  The exact M1 number flux uses fnu^a, which is not stored
     # in the current SPH output, so use the same radial transport velocity
     # as the energy flux: F_N^r ~= F_E^r * N/E.
-    number_flux = np.zeros_like(radial_flux)
-    np.divide(radial_flux * N * N_CODE_PER_FM3, E, out=number_flux, where=(E > 0.0))
+    eps_loc = np.divide(E, N * N_CODE_PER_FM3, out=np.zeros_like(E), where=N>0)
+    eps_loc_mev = conv_energy(cactus, cgs, eps_loc) / (cgs.eV * 1e6)
+    ok = (E > 0.0) & (eps_loc_mev > EPS_MIN_MEV)
+    number_flux = np.where(ok, radial_flux * N * N_CODE_PER_FM3 / np.where(ok, E, 1.0), 0.0)
+    L_ok = np.sum(np.where(ok, radial_flux, 0.0) * weights)
     Ndot_code = np.sum(number_flux * weights)
-    Eav.append(conv_energy(cactus, cgs, L_code / Ndot_code) / (cgs.eV * 1e6)
+    Eav.append(conv_energy(cactus, cgs, L_ok / Ndot_code) / (cgs.eV * 1e6)
                if Ndot_code > 0.0 else 0.0)
 
     outgoing_L = np.where(radial_flux > 0.0, radial_flux, 0.0)
