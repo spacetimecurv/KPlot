@@ -409,16 +409,34 @@ def print_stats(data: BinaryData, var_name: str, time_scale: float = 1.0,
 # CO tracker class holding the necessary data.
 class _CombinedTracker:
   """Lightweight tracker holding concatenated time/x/y/z arrays from all segments."""
-  def __init__(self, time: np.ndarray, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> None:
+  def __init__(self, time: np.ndarray, x: np.ndarray, y: np.ndarray, z: np.ndarray,
+               label: str | None = None) -> None:
     """
     Parameters:
     time (np.ndarray): Times.
     x, y, z (np.ndarray): Tracker positions.
+    label (str): Object name from the tracker file header (e.g. 'Black Hole').
     """
     self.time = time
     self.x = x
     self.y = y
     self.z = z
+    self.label = label
+
+  def position(self, time: float, plane: str) -> tuple[float, float]:
+    """
+    Tracker position in a slice plane at the sample closest to time.
+
+    Parameters:
+    time (float): Simulation time.
+    plane (str): 'xy', 'xz' or 'yz'.
+
+    Returns:
+    (horizontal, vertical) position in code units.
+    """
+    idx = np.argmin(np.abs(self.time - time))
+    h, v = _tracker_plane_coords(self, plane)
+    return h[idx], v[idx]
 
 # Horizon class holding the times/radii.
 class _CombinedHorizon:
@@ -467,10 +485,16 @@ def load_trackers_all(output_dirs: list[str],
   trackers = []
   for k in (0, 1):
     times_list, x_list, y_list, z_list = [], [], [], []
+    label = None
     for d in output_dirs:
       fpath = os.path.join(d, f"{jobname}.co_{k}.txt")
       if os.path.exists(fpath):
         try:
+          if label is None:
+            with open(fpath) as f:
+              first = f.readline().strip()
+            if first.startswith("#") and ":" not in first:
+              label = first.lstrip("#").strip() or None
           t = Tracker(fpath)
           times_list.append(t.time)
           x_list.append(t.x)
@@ -488,7 +512,7 @@ def load_trackers_all(output_dirs: list[str],
                                        np.concatenate(x_list),
                                        np.concatenate(y_list),
                                        np.concatenate(z_list))
-    trackers.append(_CombinedTracker(times, xs, ys, zs))
+    trackers.append(_CombinedTracker(times, xs, ys, zs, label=label or f"CO {k + 1}"))
   return trackers
 
 # Load the apparent horizon times/radii into a CombinedHorizon class.
@@ -539,7 +563,8 @@ def draw_trackers(ax: plt.Axes, trackers: list, time: float, plane: str = "xy",
                   markersize: float = 20, coord_scale: float = 1.0,
                   show_path: bool = False, path_length: float | None = None,
                   path_fade: bool = True, path_lw: float = 2.0,
-                  path_alpha: float = 0.9, path_nseg: int = 50) -> None:
+                  path_alpha: float = 0.9, path_nseg: int = 50,
+                  show_marker: bool = True) -> None:
   """
   Overlay compact-object positions on ax at the given simulation time.
 
@@ -558,6 +583,8 @@ def draw_trackers(ax: plt.Axes, trackers: list, time: float, plane: str = "xy",
   path_lw (float): Trail line width.
   path_alpha (float): Trail opacity at the current position.
   path_nseg (int): Maximum number of segments of the faded trail.
+  show_marker (bool): Draw the marker at the current position (the trail is
+                      drawn either way when show_path is set).
 
   Returns:
   None.
@@ -589,6 +616,8 @@ def draw_trackers(ax: plt.Axes, trackers: list, time: float, plane: str = "xy",
           ax.plot(pts[:, 0], pts[:, 1], color=color, lw=path_lw,
                   alpha=path_alpha, zorder=9.5)
           
+    if not show_marker:
+      continue
     ax.scatter(h[idx] * coord_scale, v[idx] * coord_scale,
                marker=marker, c=color, s=markersize,
                linewidths=1.5, zorder=10, label=label)
@@ -1271,6 +1300,131 @@ def draw_refinement_grid(ax: plt.Axes, data: BinaryData, alpha: float = 0.4,
     )
     ax.add_patch(rect)
 
+# Zoom layout: square overview panel with one tracker-following panel per object above it.
+def _render_zoom_layout(data: BinaryData | GroupData, var_name: str, plot_kwargs: dict,
+                        xlim: tuple | None, ylim: tuple | None, zoom_domain: tuple,
+                        label: str | None, plane: str, trackers: list | None,
+                        horizons: list | None, show_refinement: bool, show_trackers: bool,
+                        show_marker: bool, show_horizon: bool, show_path: bool,
+                        path_length: float | None, path_fade: bool,
+                        contour_levels: tuple | None, dens_fpath: str | None,
+                        coord_scale: float, coord_label: str, time_scale: float,
+                        time_tex: str) -> plt.Figure:
+  """
+  Build a frame with a square overview of the slice and, above it, two square
+  zoomed-in panels that each follow one compact object via its tracker.
+
+  Parameters:
+  data (BinaryData or GroupData): Loaded slice.
+  var_name (str): Variable to plot.
+  plot_kwargs (dict): Keyword arguments of plot_slice.
+  xlim, ylim (tuple): Overview limits in code units.
+  zoom_domain (tuple): Zoom-panel limits in code units, relative to the tracker
+                       position (e.g. (-20, 20)).
+  label (str): Colorbar label.
+  plane (str): Slice plane.
+  trackers (list): Trackers from load_trackers_all.
+  horizons (list): Horizons from load_horizons_all.
+  show_refinement (bool): Overlay the AMR grid.
+  show_trackers (bool): Overlay the tracker path/marker.
+  show_marker (bool): Draw the tracker marker (the path is kept either way).
+  show_horizon (bool): Overlay the apparent horizons.
+  show_path (bool): Draw the trajectory up to the current time.
+  path_length (float): Trail length in code time (None = full history).
+  path_fade (bool): Fade the trail.
+  contour_levels (tuple): Density contour levels in code units (None: no contours).
+  dens_fpath (str): Slice file holding 'dens' for the contours.
+  coord_scale (float): Factor converting code lengths to the axis units.
+  coord_label (str): LaTeX label of the axis units.
+  time_scale (float): Factor converting the time to the displayed units.
+  time_tex (str): LaTeX label of the time unit.
+
+  Returns:
+  The figure.
+  """
+  base = _frame_base(data)
+  time = base.time
+  hlab, vlab = plane_axis_labels(plane)
+  trackers = trackers if trackers is not None else [None, None]
+
+  # Panel geometry in inches: the overview is S x S, each zoom panel Z x Z.
+  left, right, bottom, top = 0.85, 1.05, 0.65, 0.55
+  S, gap_h, gap_v = 4.6, 0.85, 0.75
+  Z = 0.5 * (S - gap_h)
+  W, H = left + S + right, bottom + S + gap_v + Z + top
+  fig = plt.figure(figsize=(W, H))
+  ax_main = fig.add_axes([left / W, bottom / H, S / W, S / H])
+  y_zoom = (bottom + S + gap_v) / H
+  ax_zoom = [fig.add_axes([(left + i * (Z + gap_h)) / W, y_zoom, Z / W, Z / H])
+             for i in range(2)]
+
+  track_kw = dict(plane=plane, coord_scale=coord_scale, show_path=show_path,
+                  path_length=path_length, path_fade=path_fade, show_marker=show_marker,
+                  path_nseg=400)
+
+  # Draw the slice and overlays on one panel; extent is in code units.
+  def draw_panel(ax: plt.Axes, extent: tuple | None) -> object:
+    """
+    Plot the slice with all overlays and set the limits of one panel.
+
+    Parameters:
+    ax (plt.Axes): Panel.
+    extent (tuple): (x0, x1, y0, y1) in code units, None for the full slice.
+
+    Returns:
+    The image of plot_slice (for the colorbar).
+    """
+    pcm = data.plot_slice(var_name, ax=ax, **plot_kwargs)
+    rescale_image_extents(ax, coord_scale)
+    if show_refinement:
+      draw_refinement_grid(ax, base, coord_scale=coord_scale)
+    if show_trackers:
+      draw_trackers(ax, trackers, time, **track_kw)
+    if show_horizon:
+      draw_horizons(ax, horizons, trackers, time, plane=plane, coord_scale=coord_scale)
+    if extent is not None:
+      ax.set_xlim(extent[0] * coord_scale, extent[1] * coord_scale)
+      ax.set_ylim(extent[2] * coord_scale, extent[3] * coord_scale)
+    ax.set_aspect("equal", adjustable="box")
+    if contour_levels is not None:
+      draw_density_contours(ax, dens_fpath, contour_levels, extent, coord_scale)
+    return pcm
+
+  ext_main = (*xlim, *ylim) if xlim is not None and ylim is not None else None
+  pcm = draw_panel(ax_main, ext_main)
+  ax_main.set_xlabel(rf"${hlab}~[{coord_label}]$")
+  ax_main.set_ylabel(rf"${vlab}~[{coord_label}]$")
+
+  zoom_colors = ("tab:red", "tab:cyan")
+  for k, (ax, tracker, color) in enumerate(zip(ax_zoom, trackers, zoom_colors)):
+    if tracker is None:
+      ax.set_axis_off()
+      ax.text(0.5, 0.5, f"no tracker co_{k}", ha="center", va="center",
+              transform=ax.transAxes)
+      continue
+    ch, cv = tracker.position(time, plane)
+    ext = (ch + zoom_domain[0], ch + zoom_domain[1], cv + zoom_domain[0], cv + zoom_domain[1])
+    draw_panel(ax, ext)
+    ax.set_title(tracker.label, fontsize="medium", color=color)
+    ax.tick_params(labelsize="medium")
+    ax.set_xlabel(rf"${hlab}~[{coord_label}]$", fontsize="medium")
+    ax.set_ylabel(rf"${vlab}~[{coord_label}]$", fontsize="medium")
+    for spine in ax.spines.values():
+      spine.set_edgecolor(color); spine.set_linewidth(1.5)
+    # Outline of the zoom window on the overview.
+    ax_main.add_patch(mpatches.Rectangle(
+      (ext[0] * coord_scale, ext[2] * coord_scale),
+      (ext[1] - ext[0]) * coord_scale, (ext[3] - ext[2]) * coord_scale,
+      edgecolor=color, facecolor="none", lw=1.0, zorder=11))
+
+  # Colorbar spanning the overview and the zoom row.
+  cax = fig.add_axes([(left + S + 0.15) / W, bottom / H, 0.18 / W, (S + gap_v + Z) / H])
+  cb = fig.colorbar(pcm, cax=cax)
+  cb.set_label(label or var_name)
+  fig.suptitle(rf"$t = {time * time_scale:.2f}~{time_tex}$",
+               y=(H - 0.15) / H, fontsize="x-large")
+  return fig
+
 # Each worker renders a frame.
 def _render_frame_worker_all(kw: dict) -> None:
   """
@@ -1313,6 +1467,8 @@ def _render_frame_worker_all(kw: dict) -> None:
   contour_levels  = kw.get('contour_levels', None)
   dens_xy_fpath   = kw.get('dens_xy_fpath', None)
   dens_xz_fpath   = kw.get('dens_xz_fpath', None)
+  zoom_domain     = kw.get('zoom_domain', None)
+  show_marker     = kw.get('show_marker', True)
   hlab, vlab      = plane_axis_labels(plane)
 
   # Contour regions in code units, before the limits are rescaled.
@@ -1347,7 +1503,14 @@ def _render_frame_worker_all(kw: dict) -> None:
   if print_minmax and hasattr(data_xy, 'get_block_data'):
     print_stats(data_xy, var_name, time_scale=time_scale, time_axis=time_axis)
 
-  if data_xz is not None:
+  if zoom_domain is not None:
+    # Limits are passed in code units: the layout rescales them itself.
+    fig = _render_zoom_layout(
+      data_xy, var_name, plot_kwargs, kw['xlim'], kw['ylim'], zoom_domain, label, plane,
+      trackers, horizons, show_refinement, show_trackers and trackers is not None,
+      show_marker, show_horizon, show_path, path_length, path_fade, contour_levels,
+      dens_xy_fpath, coord_scale, coord_label, time_scale, time_tex)
+  elif data_xz is not None:
     fig = plt.figure(figsize=(4.5, 6))
     gs = fig.add_gridspec(2, 1, height_ratios=[1, 2], hspace=0.03, right=0.83)
     ax_xz = fig.add_subplot(gs[0])
@@ -1363,9 +1526,11 @@ def _render_frame_worker_all(kw: dict) -> None:
       draw_refinement_grid(ax_xy, base_xy, coord_scale=coord_scale)
     if show_trackers and trackers is not None:
       draw_trackers(ax_xy, trackers, base_xy.time, plane="xy", coord_scale=coord_scale,
-                    show_path=show_path, path_length=path_length, path_fade=path_fade)
+                    show_path=show_path, path_length=path_length, path_fade=path_fade,
+                    show_marker=show_marker)
       draw_trackers(ax_xz, trackers, base_xy.time, plane=companion, coord_scale=coord_scale,
-                    show_path=show_path, path_length=path_length, path_fade=path_fade)
+                    show_path=show_path, path_length=path_length, path_fade=path_fade,
+                    show_marker=show_marker)
     if show_horizon:
       draw_horizons(ax_xy, horizons, trackers, base_xy.time, plane="xy", coord_scale=coord_scale)
       draw_horizons(ax_xz, horizons, trackers, base_xy.time, plane=companion, coord_scale=coord_scale)
@@ -1403,7 +1568,8 @@ def _render_frame_worker_all(kw: dict) -> None:
       draw_refinement_grid(ax, base_xy, coord_scale=coord_scale)
     if show_trackers and trackers is not None:
       draw_trackers(ax, trackers, base_xy.time, plane=plane, coord_scale=coord_scale,
-                    show_path=show_path, path_length=path_length, path_fade=path_fade)
+                    show_path=show_path, path_length=path_length, path_fade=path_fade,
+                    show_marker=show_marker)
     if show_horizon:
       draw_horizons(ax, horizons, trackers, base_xy.time, plane=plane, coord_scale=coord_scale)
 
@@ -1439,7 +1605,8 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
                       comp_prefix: list[str] | None = None,
                       dens_comp_prefix: str | None = None,
                       show_path: bool = False, path_length: float | None = None,
-                      path_fade: bool = True) -> None:
+                      path_fade: bool = True, show_marker: bool = True,
+                      zoom_domain: tuple | None = None) -> None:
   """
   Render one PNG per frame across all segments, in parallel.
 
@@ -1483,6 +1650,10 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
   show_path (bool): Also draw the trajectory ip to the current time.
   path_length(float): Length of the drawn trail in code time (None = full history).
   path_fade (bool): Fade the trail from transparent (oldest) to opaque (current).
+  show_marker (bool): Draw the tracker marker (the trail is kept either way).
+  zoom_domain (tuple): Zoom-panel limits in code units relative to each tracker; when
+                       set, the frame is a square overview with one zoomed-in panel
+                       per object above it (replaces the companion panel).
 
   Returns:
   None.
@@ -1490,7 +1661,7 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
   prefixes = [file_prefix] if isinstance(file_prefix, str) else list(file_prefix)
   if comp_prefix is None and companion != "none" and all("_xy" in pre for pre in prefixes):
     comp_prefix = [pre.replace("_xy", f"_{companion}") for pre in prefixes]
-  if companion == "none":
+  if companion == "none" or zoom_domain is not None:
     comp_prefix = None
   frames = collect_combined_frames(output_dirs, prefixes, comp_prefix, step)
 
@@ -1553,7 +1724,8 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
          contour_levels=contour_levels,
          dens_xy_fpath=dens_fpaths.get(global_idx, (None, None))[0],
          dens_xz_fpath=dens_fpaths.get(global_idx, (None, None))[1],
-         show_path=show_path, path_length=path_length, path_fade=path_fade)
+         show_path=show_path, path_length=path_length, path_fade=path_fade,
+         show_marker=show_marker, zoom_domain=zoom_domain)
     for global_idx, xy_fpaths, xz_fpaths in frames
   ]
 
@@ -1674,7 +1846,8 @@ class SystemPlotter:
                show_grid: bool = True, show_trackers: bool = True,
                show_horizon: bool = False, skip_existing: bool = False,
                show_path: bool = False, path_length: float | None = None,
-               path_fade: bool = True) -> None:
+               path_fade: bool = True, show_marker: bool = True,
+               zoom_domain: tuple | None = None) -> None:
     """
     Initialize the SystemPlotter.
 
@@ -1697,6 +1870,11 @@ class SystemPlotter:
     show_path (bool): Also draw the trajectory ip to the current time.
     path_length(float): Length of the drawn trail in code time (None = full history).
     path_fade (bool): Fade the trail from transparent (oldest) to opaque (current).
+    show_marker (bool): Draw the tracker marker; False keeps only the trail.
+    zoom_domain (tuple): Zoom-panel limits in code units relative to each tracker,
+                         e.g. (-20, 20). When set, frames show a square overview
+                         (domain) with one tracker-following zoom panel per object
+                         above it; the companion panel is then not drawn.
     """
     # Check if plane and time units fit the supported formats.
     if plane not in PLANES:
@@ -1736,6 +1914,8 @@ class SystemPlotter:
     self.show_path     = show_path
     self.path_length   = path_length
     self.path_fade     = path_fade
+    self.show_marker   = show_marker
+    self.zoom_domain   = tuple(zoom_domain) if zoom_domain is not None else None
 
   # Frame output name.
   def frame_out(self, name: str) -> str:
@@ -1748,7 +1928,7 @@ class SystemPlotter:
     Returns:
     '<job>_frame_<name>_<plane>'.
     """
-    suffix = f"_{self.plane}"
+    suffix = f"_{self.plane}" + ("_zoom" if self.zoom_domain is not None else "")
     return f"{self.jobname}_frame_{name}{suffix}"
 
   # Secton output directory.
@@ -1760,9 +1940,9 @@ class SystemPlotter:
     name (str): Series name.
 
     Returns:
-    '<name>_<plane>'.
+    '<name>_<plane>' ('<name>_<plane>_zoom' with zoom panels).
     """
-    return f"{name}_{self.plane}"
+    return f"{name}_{self.plane}" + ("_zoom" if self.zoom_domain is not None else "")
 
   # Shared tracker/horizon data.
   @property
@@ -1846,7 +2026,7 @@ class SystemPlotter:
       print(f"  Skipping {name}: {err}")
       return
     comp_prefix, dens_prefix, dens_comp_prefix = None, None, None
-    if self.companion != "none":
+    if self.companion != "none" and self.zoom_domain is None:
       try:
         comp_prefix = self.slice_prefixes(fields, self.companion)
       except LookupError as err:
@@ -1885,7 +2065,8 @@ class SystemPlotter:
                       dens_prefix=dens_prefix, comp_prefix=comp_prefix,
                       dens_comp_prefix=dens_comp_prefix,
                       show_path=self.show_path, path_length=self.path_length,
-                      path_fade=self.path_fade)
+                      path_fade=self.path_fade, show_marker=self.show_marker,
+                      zoom_domain=self.zoom_domain)
 
   # Section renderer.
   def history(self) -> None:
@@ -2210,10 +2391,11 @@ class SystemPlotter:
     for d in self.output_dirs:
       print(f"  {d}")
     print(f"Sections : {', '.join(sorted(sections))}")
-    print(f"Trackers : {'on' if self.show_trackers else 'off'}")
+    print(f"Trackers : {'off' if not self.show_trackers else ('on' if self.show_marker else 'path only')}")
     print(f"Path     : {'off' if not self.show_path else (self.path_length or 'full')}")
     print(f"Horizon  : {'on' if self.show_horizon else 'off'}")
     print(f"Domain   : {self.domain}")
+    print(f"Zoom     : {self.zoom_domain if self.zoom_domain is not None else 'off'}")
     print(f"Units    : {self.units}  (spatial axes in "
           f"{'M_sun' if self.coord_scale == 1.0 else 'km'})")
     print(f"Time     : {self.time_axis}\n")
@@ -2259,6 +2441,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                       help="Time display units for titles/axes: Msun [default] or ms")
   parser.add_argument("--no-trackers", dest="no_trackers", action="store_true",
                       help="Disable tracker overlays on all 2-D slice plots")
+  parser.add_argument("--no-tracker-marker", dest="no_tracker_marker", action="store_true",
+                      help="Hide the tracker marker but keep the trajectory (with --show-path)")
   parser.add_argument("--show-path", dest="show_path", action="store_true",
                       help="Draw the compact-object trajectories up to the current time")
   parser.add_argument("--path-length", dest="path_length", type=float, default=None,
@@ -2272,6 +2456,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--domain", dest="domain", default=(-60,60),
                       type=lambda s: tuple(float(x) for x in s.strip("()[] ").split(",")),
                       help="Tuple holding the size of the plotting domain in code units.")
+  parser.add_argument("--zoom-domain", dest="zoom_domain", default=None,
+                      type=lambda s: tuple(float(x) for x in s.strip("()[] ").split(",")),
+                      help="Zoom-panel limits in code units relative to each tracker, e.g. "
+                           "(-20,20). Adds one tracker-following zoom panel per object "
+                           "above a square overview panel (replaces --companion).")
   parser.add_argument("--plot-contours", dest="plot_contours", action="store_true",
                       help="Plot contours of either density or fraction of disk mass.")
   parser.add_argument("--dens-contours", dest="dens_contours", nargs="+", type=float, 
@@ -2328,7 +2517,9 @@ def main(argv: list[str] | None = None) -> None:
     skip_existing=args.skip_existing,
     show_path=args.show_path,
     path_length=args.path_length,
-    path_fade=not args.no_path_fade
+    path_fade=not args.no_path_fade,
+    show_marker=not args.no_tracker_marker,
+    zoom_domain=args.zoom_domain,
   )
   sections = args.sections or load_sections(args.config) or ["all"]
   plotter.run(sections)

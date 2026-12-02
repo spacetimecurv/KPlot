@@ -67,12 +67,14 @@ PLANE="$(_cfg_get plane)"
 COMPANION="$(_cfg_get companion)"
 SHOW_GRID="$(_cfg_get show_grid)"
 SHOW_TRACKERS="$(_cfg_get show_trackers)"
+SHOW_MARKER="$(_cfg_get show_marker)"
 SHOW_PATH="$(_cfg_get show_path)"
 PATH_LENGTH="$(_cfg_get path_length)"
 PATH_FADE="$(_cfg_get path_fade)"
 SHOW_HORIZON="$(_cfg_get show_horizon)"
 SKIP_EXISTING="$(_cfg_get skip_existing)"
 DOMAIN="$(_cfg_get domain)"
+ZOOM_DOMAIN="$(_cfg_get zoom_domain)"
 UNITS="$(_cfg_get units)"
 TIME_UNITS="$(_cfg_get time_units)"
 DELETE_FRAMES="$(_cfg_get delete_frames)"
@@ -94,12 +96,14 @@ ARGS=(--simpath "${SIMPATH}")
 [[ "${BATCHTOOLS}"    == "false" ]] && ARGS+=(--no-batchtools)
 [[ "${SHOW_GRID}" == "true" ]] && ARGS+=(--show-grid)
 [[ "${SHOW_TRACKERS}" == "false" ]] && ARGS+=(--no-trackers)
+[[ "${SHOW_MARKER}"   == "false" ]] && ARGS+=(--no-tracker-marker)
 [[ "${SHOW_PATH}"     == "true"  ]] && ARGS+=(--show-path)
 [[ -n "${PATH_LENGTH:-}" ]] && ARGS+=(--path-length "${PATH_LENGTH}")
 [[ "${PATH_FADE}"     == "false" ]] && ARGS+=(--no-path-fade)
 [[ "${SHOW_HORIZON}"  == "true"  ]] && ARGS+=(--show-horizon)
 [[ "${SKIP_EXISTING}" == "true"  ]] && ARGS+=(--skip-existing)
 [[ -n "${DOMAIN:-}" ]] && ARGS+=(--domain "${DOMAIN}")
+[[ -n "${ZOOM_DOMAIN:-}" ]] && ARGS+=(--zoom-domain "${ZOOM_DOMAIN}")
 [[ "${PLOT_CONTOURS}" == "true"  ]] && ARGS+=(--plot-contours)
 # Levels may be written as "1e10, 1e11" or "(1e10,1e11)"; passed as separate args.
 if [[ -n "${DENS_CONTOURS:-}" ]]; then

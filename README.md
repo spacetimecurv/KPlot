@@ -116,6 +116,13 @@ and the time axis/title units can be ```Msun``` (default) or ```ms```
 and ```scripts/system/make_movies.sh``` builds one movie per folder into
 ```<figpath>/all_movies/```.
 
+For runs that cover large distances (e.g. scattering), ```zoom_domain``` (```--zoom-domain```,
+in code units relative to the tracker, e.g. ```(-20,20)```) switches to a zoom layout:
+a square overview panel (```domain```) with one zoomed-in panel per compact object above it,
+each following its object through the tracker. These frames go to ```<diagnostic>_<plane>_zoom/```.
+```show_marker = false``` (```--no-tracker-marker```) hides the tracker cross and keeps the
+(faded) path drawn by ```show_path```.
+
 It can be driven by the following python command:
 ```python
 from kplot.system.plotter import SystemPlotter
