@@ -35,15 +35,16 @@ from ..utils.constants import MSUN_TO_S
 from ..utils.eos import enthalpy, load_eos
 from ..utils.grmhd import fluid, sqrt_det
 from ..utils.quadrature import sum_over_time
-from ..utils.surface import FLUID, GEOMETRY, Surface, run, save_centers, stack
+from ..utils.surface import FLUID, GEOMETRY, MAGNETIC, Surface, run, save_centers, stack
 
 DEFAULT_RADIUS = 300.0
 DEFAULT_DFLOOR = 3e-15
 DEFAULT_JOBNAME = "bns"
 DEFAULT_DV = 0.01
 DEFAULT_DYE = 0.01
+DEFAULT_DLOGSIGMA = 0.1
 
-FIELDS = FLUID + ('s_00', 'temperature') + GEOMETRY
+FIELDS = FLUID + ('s_00', 'temperature') + MAGNETIC + GEOMETRY
 
 
 def velocity_bins(dv: float = DEFAULT_DV) -> np.ndarray:
@@ -70,6 +71,19 @@ def ye_bins(dye: float = DEFAULT_DYE) -> np.ndarray:
   The bin edges.
   """
   return np.arange(0.0, 0.6 + dye, dye)
+
+
+def sigma_bins(dls: float = DEFAULT_DLOGSIGMA) -> np.ndarray:
+  """
+  Bin edges for the magnetization.
+
+  Parameters:
+  dls (float): Bin width.
+
+  Returns:
+  The bin edges.
+  """
+  return np.arange(-16.0, 0.0 + dls, dls)
 
 
 def bin_centers(edges: np.ndarray) -> np.ndarray:
@@ -103,9 +117,10 @@ def _compute(s: Surface, ctx: dict) -> dict:
   """
   eos = ctx['eos']
   dens, ye = s['dens'], s['s_00']
-  f = fluid(s.metric, s.alpha, s.beta, s.vel)
+  f = fluid(s.metric, s.alpha, s.beta, s.vel, s.bcc)
   ur, ut_cov = s.radial(f['u_up']), f['u_t']
   hut_cov = enthalpy(eos, dens, ye, s['temperature']) * ut_cov
+  lsig = np.log10(np.maximum(f['b2'] / dens, 1e-30))
 
   mask_out = (ur > 0) & (dens > ctx['dfloor'])
   mask_Ber = (hut_cov < -eos['h_min']) & mask_out
@@ -153,13 +168,17 @@ def _compute(s: Surface, ctx: dict) -> dict:
   theta_edges = s.theta_edges
   for crit, sel, vinf, w in (('geo', ut_cov < -1, vinf_geo, flux_rate_geo),
                              ('Ber', hut_cov < -eos['h_min'], vinf_Ber, flux_rate_Ber)):
-    sel, w, y = sel.ravel(), w.ravel()[sel.ravel()], ye.ravel()[sel.ravel()]
+    sel, w, y, ls = sel.ravel(), w.ravel()[sel.ravel()], ye.ravel()[sel.ravel()], lsig.ravel()[sel.ravel()]
     result[f'hist2d_{crit}'] = np.histogram2d(vinf.ravel()[sel], theta[sel],
                                               bins=[ctx['v_bins'], theta_edges], weights=w)[0]
     result[f'hist_ye_{crit}'] = np.histogram(y, bins=ctx['ye_bins'], weights=w)[0]
+    result[f'hist_sigma_{crit}'] = np.histogram(ls, bins=ctx['sigma_bins'], weights=w)[0]
     result[f'hist2d_ye_theta_{crit}'] = np.histogram2d(y, theta[sel],
                                                        bins=[ctx['ye_bins'], theta_edges],
                                                        weights=w)[0]
+    result[f'hist2d_sigma_theta_{crit}'] = np.histogram2d(ls, theta[sel],
+                                                           bins=[ctx['sigma_bins'], theta_edges],
+                                                           weights=w)[0]
   return result
 
 
@@ -167,7 +186,7 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
             radius: float = DEFAULT_RADIUS, dfloor: float = DEFAULT_DFLOOR,
             t_stop: float = np.inf, jobname: str = DEFAULT_JOBNAME,
             n_workers: int | None = None, dv: float = DEFAULT_DV, dye: float = DEFAULT_DYE,
-            per_iteration_out: bool = False) -> None:
+            dlogsigma: float = DEFAULT_DLOGSIGMA, per_iteration_out: bool = False) -> None:
   """
   Run the ejecta analysis over every snapshot found in sph_dirs.
 
@@ -183,6 +202,7 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
   n_workers (int): Worker processes for the snapshot loop (default: min(8, cpu_count())).
   dv (float): Bin width of vinf [c].
   dye (float): Bin width of Y_e.
+  dlogsigma (float): Bin width of magnetization sigma.
   per_iteration_out (bool): Also write the histograms of every snapshot.
 
   Returns:
@@ -192,9 +212,11 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
   v_centers  = bin_centers(v_bins)
   ye_bins_   = ye_bins(dye)
   ye_centers = bin_centers(ye_bins_)
+  sigma_bins_ = sigma_bins(dlogsigma)
+  sigma_centers = bin_centers(sigma_bins_)
 
   ctx = dict(eos=load_eos(eos_table), v_bins=v_bins, ye_bins=ye_bins_,
-             dfloor=dfloor, t_stop=t_stop)
+             sigma_bins=sigma_bins_, dfloor=dfloor, t_stop=t_stop)
   results = run(sph_dirs, jobname, radius, _compute, ctx=ctx, fields=FIELDS,
                 n_workers=n_workers)[float(radius)]
   theta_centers = np.sort(results[0]['theta'])
@@ -227,6 +249,8 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
   hist_ye_Ber_arr         = stack(res_2d, 'hist_ye_Ber')
   hist2d_ye_theta_geo_arr = stack(res_2d, 'hist2d_ye_theta_geo')
   hist2d_ye_theta_Ber_arr = stack(res_2d, 'hist2d_ye_theta_Ber')
+  hist_sigma_geo_arr      = stack(res_2d, 'hist_sigma_geo')
+  hist_sigma_Ber_arr      = stack(res_2d, 'hist_sigma_Ber')
 
   # ------------------------------------------------------------------
   # Post-processing
@@ -236,6 +260,9 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
 
   dMej_Ye_geo = sum_over_time(hist_ye_geo_arr, time_2d_arr)  # (NYe,)
   dMej_Ye_Ber = sum_over_time(hist_ye_Ber_arr, time_2d_arr)
+
+  dMej_sigma_geo = sum_over_time(hist_sigma_geo_arr, time_2d_arr)  # (Nsig,)
+  dMej_sigma_Ber = sum_over_time(hist_sigma_Ber_arr, time_2d_arr)
 
   dMej_Ye_theta_geo = sum_over_time(hist2d_ye_theta_geo_arr, time_2d_arr)  # (NYe, Ntheta)
   dMej_Ye_theta_Ber = sum_over_time(hist2d_ye_theta_Ber_arr, time_2d_arr)
@@ -354,6 +381,18 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
   np.savetxt(os.path.join(output_dir, 'Ye_centers.txt'), ye_centers,
               header='Ye bin centers', fmt='%.6e')
 
+  # -- Sigma outputs --
+  np.savetxt(os.path.join(output_dir, 'Mej_sigma_geo.txt'),
+              np.column_stack((sigma_centers, dMej_sigma_geo)),
+              header='log10(sigma)    Mej_per_bin[Msun]  (geodesic: u_t < -1)',
+              fmt='%.6e')
+  np.savetxt(os.path.join(output_dir, 'Mej_sigma_Ber.txt'),
+              np.column_stack((sigma_centers, dMej_sigma_Ber)),
+              header='log10(sigma)    Mej_per_bin[Msun]  (Bernoulli: h*u_t < -1)',
+              fmt='%.6e')
+  np.savetxt(os.path.join(output_dir, 'sigma_centers.txt'), sigma_centers,
+              header='log10(sigma) bin centers', fmt='%.6e')
+
   # -- 2D arrays (NYe x Ntheta) -- axes: Ye_centers.txt, theta_centers_2d.txt
   np.save(os.path.join(output_dir, 'Mej_Ye_theta_geo.npy'), dMej_Ye_theta_geo)
   np.save(os.path.join(output_dir, 'Mej_Ye_theta_Ber.npy'), dMej_Ye_theta_Ber)
@@ -387,6 +426,8 @@ def main(argv: list[str] | None = None) -> None:
                   help=f"vinf bin width [c]. Default: {DEFAULT_DV:g}.")
   p.add_argument("--dye", type=float, default=DEFAULT_DYE,
                   help=f"Y_e bin width. Default: {DEFAULT_DYE:g}.")
+  p.add_argument("--dlogsigma", type=float, default=DEFAULT_DLOGSIGMA,
+                  help=f"log10(sigma) bin width. Default: {DEFAULT_DLOGSIGMA:g}.")
   p.add_argument("--per_iteration_out", type=bool_arg, nargs='?', const=True,
                   default=False,
                   help="Y_e hist per iteration output. Default: False.")
@@ -400,7 +441,7 @@ def main(argv: list[str] | None = None) -> None:
   analyze(args.sph_dirs, args.eos_table, args.output_dir,
           radius=args.radius, dfloor=args.dfloor, t_stop=t_stop,
           jobname=args.jobname, n_workers=args.n_workers,
-          dv=args.dv, dye=args.dye, per_iteration_out=args.per_iteration_out)
+          dv=args.dv, dye=args.dye, dlogsigma=args.dlogsigma, per_iteration_out=args.per_iteration_out)
 
 
 if __name__ == '__main__':
