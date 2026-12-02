@@ -83,7 +83,8 @@ import numpy as np
 from kplot.system.units import CGS
 from kplot.utils.bin3d import load_horizon, load_tracker, tracker_center
 from kplot.utils.catalog import GAUGE, HYDRO, MAGNETIC, METRIC, dump_dirs, find, scan
-from kplot.utils.constants import LENGTH_CM, MSUN_TO_S
+from kplot.utils.constants import RHO_UNIT, B_UNIT, MEV, CLIGHT_CGS, MSUN_CGS, L_UNIT, \
+                                  KM, JSPEC_UNIT, T_UNIT, P_UNIT, J_UNIT
 from kplot.utils.eos import EOSTable
 from kplot.utils.memory import peak_rss_gb, reset_peak_rss
 from kplot.utils.parallel import default_workers, pool_map
@@ -988,19 +989,6 @@ def scalars_path(outdir: str, snapshot: str) -> str:
 # ======================================================================
 # CONSTANTS AND CONVERSIONS
 # ======================================================================
-CLIGHT_CGS = CGS.c
-MSUN_CGS   = CGS.Msun
-MEV        = CGS.MeV
-
-L_UNIT   = LENGTH_CM                            # cm  (1 code length)
-T_UNIT   = MSUN_TO_S                            # s   (1 code time)
-RHO_UNIT = MSUN_CGS / L_UNIT**3                 # g/cm^3
-P_UNIT   = RHO_UNIT * CLIGHT_CGS**2             # erg/cm^3
-B_UNIT   = np.sqrt(4.0 * np.pi * P_UNIT)        # Gauss
-J_UNIT   = MSUN_CGS * L_UNIT * CLIGHT_CGS       # g cm^2 / s
-JSPEC_UNIT = L_UNIT * CLIGHT_CGS
-KM       = 1.0e5
-
 JRHO_XBINS     = np.geomspace(1.0e7, 1.0e13, 60)
 JRHO_YBINS_TOP = np.geomspace(1.0e20, 1.0e31, 60)
 JRHO_YBINS_BOT = np.linspace(0.0, 20.0, 60)
