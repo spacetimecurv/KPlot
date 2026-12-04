@@ -23,6 +23,10 @@ Outputs (written to --output-dir):
   Mej_B_theta_geo.npy, Mej_B_theta_Ber.npy     (log10 B[G] x theta, shape NB x Ntheta)
   Mej_eme_geo.txt, Mej_eme_Ber.txt, eme_centers.txt
   Mej_eme_theta_geo.npy, Mej_eme_theta_Ber.npy (log10 e_ME[erg/cm^3] x theta, shape Neme x Ntheta)
+  With --per_iteration_out, per snapshot in iteration/:
+    Mej_Ye/Mej_Ye_<crit>_<T>.txt,       Mej_Ye_theta/Mej_Ye_theta_<crit>_<T>.npy
+    Mej_vinf/Mej_vinf_<crit>_<T>.txt,   Mej_vinf_theta/Mej_vinf_theta_<crit>_<T>.npy
+    (per-snapshot values are ejection rates per bin [Msun/Msun]; integrate over time for mass)
 
 Command line:
   kplot-sphere-ejecta --sph-dir DIR [--sph-dir DIR ...] --eos-table TABLE.h5 \
@@ -355,11 +359,11 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
   Mej_Ber = simpson(y=Mej_rate_Ber_arr, x=time_arr)
   Mej_geo = simpson(y=Mej_rate_geo_arr, x=time_arr)
 
-  # Per iteration output (currently only Ye) if needed
+  # Per iteration output (Ye and vinf) if needed
   if per_iteration_out:
     output_dir_iter = os.path.join(output_dir, 'iteration')
-    os.makedirs(os.path.join(output_dir_iter, 'Mej_Ye'), exist_ok=True)
-    os.makedirs(os.path.join(output_dir_iter, 'Mej_Ye_theta'), exist_ok=True)
+    for sub in ('Mej_Ye', 'Mej_Ye_theta', 'Mej_vinf', 'Mej_vinf_theta'):
+      os.makedirs(os.path.join(output_dir_iter, sub), exist_ok=True)
 
     for i, time in enumerate(time_2d_arr):
       np.savetxt(os.path.join(output_dir_iter, 'Mej_Ye', f'Mej_Ye_geo_{int(time):05d}.txt'),
@@ -374,6 +378,14 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
                             hist2d_ye_theta_geo_arr[i])
       np.save(os.path.join(output_dir_iter, 'Mej_Ye_theta', f'Mej_Ye_theta_Ber_{int(time)}.npy'),
                             hist2d_ye_theta_Ber_arr[i])
+      for crit, label, h2d in (('geo', 'geodesic: u_t < -1', hist2d_geo_arr[i]),
+                               ('Ber', 'Bernoulli: h*u_t < -1', hist2d_Ber_arr[i])):
+        np.savetxt(os.path.join(output_dir_iter, 'Mej_vinf', f'Mej_vinf_{crit}_{int(time):05d}.txt'),
+          np.column_stack((v_centers, h2d.sum(axis=1))),
+          header=f'vinf[c]    dMej_dt_per_bin[Msun/Msun]  ({label}) - T={time}',
+          fmt='%.6e')
+        np.save(os.path.join(output_dir_iter, 'Mej_vinf_theta', f'Mej_vinf_theta_{crit}_{int(time)}.npy'),
+                h2d)
 
   print(f'Total Mej:     {Mej:.6e} Msun')
   print(f'Total Mej_Ber: {Mej_Ber:.6e} Msun')
@@ -543,7 +555,7 @@ def main(argv: list[str] | None = None) -> None:
                   help=f"log10(e_ME [erg/cm^3]) bin width. Default: {DEFAULT_DLOGEME:g}.")
   p.add_argument("--per_iteration_out", type=bool_arg, nargs='?', const=True,
                   default=False,
-                  help="Y_e hist per iteration output. Default: False.")
+                  help="Y_e and v_inf histograms per iteration output. Default: False.")
   args = p.parse_args(argv)
 
   if args.t_merger is None:

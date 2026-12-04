@@ -79,6 +79,8 @@ PER_ITERATION_OUT="$(_cfg_get per_iteration_out)"
 POYNTING="$(_cfg_get poynting)"
 YE_EVO="$(_cfg_get ye_evo)"
 YE_THETA_EVO="$(_cfg_get ye_theta_evo)"
+VINF_EVO="$(_cfg_get vinf_evo)"
+VINF_THETA_EVO="$(_cfg_get vinf_theta_evo)"
 
 # Directory where all output txt/npy/pdf files will be written.
 OUTPUT_DIR="${SIMPATH}/$(printf '%gM_%gms' "${RADIUS:-300}" "${T_POST_MS:-25}")"
@@ -253,6 +255,8 @@ if [[ $RUN_PLOT -eq 1 ]]; then
   [[ "${POYNTING}" == "1" ]] && PLOT_ARGS+=(--poynting)
   [[ "${YE_EVO}" == "1" ]] && PLOT_ARGS+=(--ye-evo)
   [[ "${YE_THETA_EVO}" == "1" ]] && PLOT_ARGS+=(--ye-theta-evo)
+  [[ "${VINF_EVO}" == "1" ]] && PLOT_ARGS+=(--vinf-evo)
+  [[ "${VINF_THETA_EVO}" == "1" ]] && PLOT_ARGS+=(--vinf-theta-evo)
   _kplot kplot-sphere-plot kplot.sphere.plots "${PLOT_ARGS[@]}"
   echo "-- Plotting done --------------------------------------------"
 fi

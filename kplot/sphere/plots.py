@@ -5,7 +5,8 @@ kplot.sphere.neutrinos.
 Reads the .txt outputs from --output-dir and writes:
   fig_ejecta.pdf    (2x3 panel summary of the ejecta properties)
   fig_neutrino.pdf  (2 panels: neutrino luminosity + mean energy)
-  (Optional): Poynting flux output, Ye-evolution, Ye-theta evolution
+  (Optional): Poynting flux output, Ye-evolution, Ye-theta evolution,
+              v_inf-evolution, v_inf-theta evolution
 
 Command line:
     kplot-sphere-plot --output-dir DIR --t-merger T [--radius 300] [--from-merger]
@@ -159,7 +160,8 @@ def _render_poynting_frame(task: tuple[int, float]) -> None:
 
 
 def plot_ejecta(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: float,
-                poynting: bool, ye_evo: bool, ye_theta_evo: bool, nprocs: int = 1) -> None:
+                poynting: bool, ye_evo: bool, ye_theta_evo: bool, nprocs: int = 1,
+                vinf_evo: bool = False, vinf_theta_evo: bool = False) -> None:
   """
   Plot the ejecta rates, cumulative mass, mean Y_e and histograms (fig_ejecta.png),
   and optionally the Poynting and Y_e evolution figures.
@@ -172,6 +174,8 @@ def plot_ejecta(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: flo
   ye_evo (bool): Also plot the Y_e evolution from the per-iteration output.
   ye_theta_evo (bool): Also plot the Y_e - theta histograms.
   nprocs (int): Worker processes for the Poynting frames.
+  vinf_evo (bool): Also plot the v_inf evolution from the per-iteration output.
+  vinf_theta_evo (bool): Also plot the v_inf - theta histograms.
 
   Returns:
   None.
@@ -284,6 +288,22 @@ def plot_ejecta(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: flo
     print("Processing Ye-theta evolution...")
     plot_ye_theta(adir, radius, Ye_centers, Thet_centers, Ye_theta_Ber, Ye_theta_geo)
     plot_ye_theta_evolution(adir, radius, Ye_centers, Thet_centers, t_ms)
+
+  # v_inf evolution and v_inf - theta histograms
+  if vinf_evo:
+    print("Processing v_inf evolution...")
+    plot_vinf_evolution(adir, t_ms, radius)
+  if vinf_theta_evo:
+    print("Processing v_inf-theta evolution...")
+    v_centers = load('vinf_centers.txt')
+    plot_quantity_theta(adir, radius, v_centers, Thet_centers,
+                        np.load(os.path.join(adir, 'Mej_vinf_theta_Ber.npy')),
+                        np.load(os.path.join(adir, 'Mej_vinf_theta_geo.npy')),
+                        r'$v_\infty$ [$c$]', (0.0, 1.0), 'fig_vinf_theta.png')
+    plot_quantity_theta_evolution(adir, radius, v_centers, Thet_centers, t_ms,
+                                  'Mej_vinf_theta', 'fig_vinf_theta', r'$v_\infty$ [$c$]',
+                                  (0.0, 1.0), scale=1.0 / MSUN_TO_MS,
+                                  cbar_label=RATE_CBAR_LABEL)
 
 
 def plot_poynting(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: float,
@@ -401,6 +421,166 @@ def plot_poynting(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: f
       list(ex.map(_render_poynting_frame, tasks))
 
 
+THETA_TICKS = [0, np.pi/4, np.pi/2, 3*np.pi/4, np.pi]
+THETA_TICK_LABELS = [r'$0$', r'$\frac{\pi}{4}$', r'$\pi/2$', r'$\frac{3\pi}{4}$', r'$\pi$']
+RATE_CBAR_LABEL = r'$dM/dt$  [$M_\odot\,\mathrm{ms}^{-1}$]'
+
+
+def _radius_box(fig: plt.Figure, radius: float) -> None:
+  """
+  Add the extraction-radius label to the top-left corner of a figure.
+
+  Parameters:
+  fig (plt.Figure): Figure.
+  radius (float): Extraction radius [M_sun].
+
+  Returns:
+  None.
+  """
+  props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
+  fig.text(0.01, 0.99, f'R = {radius:g} $M_\\odot$', fontsize=12,
+          ha='left', verticalalignment='top', bbox=props)
+
+
+def _theta_map_pair(H_Ber: np.ndarray, H_geo: np.ndarray, x_centers: np.ndarray,
+                    thet_centers: np.ndarray, norm: Normalize, xlabel: str,
+                    xlim: tuple[float, float], cbar_label: str) -> plt.Figure:
+  """
+  Two-panel (Bernoulli, geodesic) map of a quantity-vs-theta histogram.
+  Empty cells are left blank.
+
+  Parameters:
+  H_Ber, H_geo (np.ndarray): Histograms, shape (Nx, Ntheta).
+  x_centers (np.ndarray): Bin centers of the quantity.
+  thet_centers (np.ndarray): Theta bin centers [rad].
+  norm (Normalize): Color normalization shared by both panels.
+  xlabel (str): Label of the quantity axis.
+  xlim (tuple): Range of the quantity axis.
+  cbar_label (str): Color-bar label.
+
+  Returns:
+  The figure.
+  """
+  fig, ax = plt.subplots(1, 2, figsize=(15, 6))
+  mesh = None
+  for axi, H, title in ((ax[0], H_Ber, 'Bernoulli'), (ax[1], H_geo, 'Geodesic')):
+    mesh = axi.pcolormesh(x_centers, thet_centers, np.ma.masked_less_equal(H.T, 0.0),
+                          cmap='viridis', norm=norm)
+    axi.set_xlabel(xlabel)
+    axi.set_title(title)
+    axi.set_xlim(*xlim)
+    axi.set_ylim(0.0, np.pi)
+    axi.set_yticks(THETA_TICKS)
+    axi.set_yticklabels(THETA_TICK_LABELS)
+  ax[0].set_ylabel(r'$\theta$')
+  fig.tight_layout()
+  cbar = fig.colorbar(mesh, ax=ax, pad=0.01, label=cbar_label)
+  cbar.ax.set_ylabel(cbar_label)
+  return fig
+
+
+def plot_quantity_theta(adir: str, radius: float, x_centers: np.ndarray,
+                        thet_centers: np.ndarray, H_Ber: np.ndarray, H_geo: np.ndarray,
+                        xlabel: str, xlim: tuple[float, float], out_name: str) -> None:
+  """
+  Plot the time-integrated quantity - theta histograms weighted by ejecta mass.
+
+  Parameters:
+  adir (str): Analysis directory; the figure goes there too.
+  radius (float): Extraction radius [M_sun].
+  x_centers (np.ndarray): Bin centers of the quantity.
+  thet_centers (np.ndarray): Theta bin centers [rad].
+  H_Ber, H_geo (np.ndarray): Bernoulli / geodesic histograms, shape (Nx, Ntheta).
+  xlabel (str): Label of the quantity axis.
+  xlim (tuple): Range of the quantity axis.
+  out_name (str): Output file name inside adir.
+
+  Returns:
+  None.
+  """
+  from matplotlib.colors import LogNorm
+
+  vmax = max(H_Ber.max(), H_geo.max())
+  if vmax <= 0:
+    print(f'  Empty histogram; skipping {out_name}.')
+    return
+  fig = _theta_map_pair(H_Ber, H_geo, x_centers, thet_centers,
+                        LogNorm(vmin=vmax / 1e5, vmax=vmax), xlabel, xlim,
+                        r'$M$  [$M_\odot$]')
+  _radius_box(fig, radius)
+  out = os.path.join(adir, out_name)
+  fig.savefig(out, dpi=150, bbox_inches='tight')
+  plt.close(fig)
+  print(f'Saved {out}')
+
+
+def plot_quantity_theta_evolution(adir: str, radius: float, x_centers: np.ndarray,
+                                  thet_centers: np.ndarray,
+                                  t_ms: Callable[[np.ndarray], np.ndarray], subdir: str,
+                                  frame_prefix: str, xlabel: str, xlim: tuple[float, float],
+                                  scale: float = 1.0,
+                                  cbar_label: str = r'$M$  [$M_\odot$]') -> None:
+  """
+  One frame per snapshot of the quantity - theta histogram, from the per-iteration
+  files <adir>/iteration/<subdir>/<name>_<crit>_<time>.npy.
+
+  Parameters:
+  adir (str): Analysis directory.
+  radius (float): Extraction radius [M_sun].
+  x_centers (np.ndarray): Bin centers of the quantity.
+  thet_centers (np.ndarray): Theta bin centers [rad].
+  t_ms (callable): Converts the time [M_sun] to the plotted time [ms].
+  subdir (str): Per-iteration subdirectory; the frames go there too.
+  frame_prefix (str): Frame file name prefix (<prefix>_<i>.png).
+  xlabel (str): Label of the quantity axis.
+  xlim (tuple): Range of the quantity axis.
+  scale (float): Factor applied to the stored values before plotting.
+  cbar_label (str): Color-bar label.
+
+  Returns:
+  None.
+  """
+  from matplotlib.colors import LogNorm
+
+  idir = os.path.join(adir, 'iteration', subdir)
+  if not os.path.isdir(idir):
+    print(f'  {idir} not found; skipping.')
+    return
+
+  # Filenames look like <name>_<crit>_<time>.npy.
+  per_crit = {'Ber': {}, 'geo': {}}
+  for f in os.listdir(idir):
+    if not f.endswith('.npy'):
+      continue
+    stem = f.split('.')[0].split('_')
+    if stem[-2] not in per_crit:
+      raise ValueError(f'Wrong criterion encountered in {f}!')
+    per_crit[stem[-2]][int(stem[-1])] = f
+  times = sorted(set(per_crit['Ber']) & set(per_crit['geo']))
+  if not times:
+    print(f'  No per-iteration histograms in {idir}.')
+    return
+
+  data = {c: [np.load(os.path.join(idir, per_crit[c][t])) * scale for t in times]
+          for c in per_crit}
+  vmax = max(max(h.max() for h in data[c]) for c in data)
+  if vmax <= 0:
+    print('  All per-iteration histograms are empty; skipping.')
+    return
+  norm = LogNorm(vmin=vmax / 1e5, vmax=vmax)
+
+  for i, time in enumerate(times):
+    if i % 100 == 0:
+      print(f'Frame {i} / {len(times)} complete...')
+    fig = _theta_map_pair(data['Ber'][i], data['geo'][i], x_centers, thet_centers,
+                          norm, xlabel, xlim, cbar_label)
+    fig.suptitle(f"$T - T_{{merger}}$ = {t_ms(time):.2f}ms")
+    _radius_box(fig, radius)
+    out = os.path.join(idir, f'{frame_prefix}_{i:05d}.png')
+    fig.savefig(out, dpi=150, bbox_inches='tight')
+    plt.close(fig)
+
+
 def plot_ye_theta_evolution(adir: str, radius: float, Ye_centers: np.ndarray,
                             Thet_centers: np.ndarray,
                             t_ms: Callable[[np.ndarray], np.ndarray]) -> None:
@@ -417,90 +597,8 @@ def plot_ye_theta_evolution(adir: str, radius: float, Ye_centers: np.ndarray,
   Returns:
   None.
   """
-  from matplotlib.colors import LogNorm
-
-  # Open the figure
-  fig, ax = plt.subplots(1,2,figsize=(15,6))
-
-  # Extract the times and load the files.
-  idir = os.path.join(adir, 'iteration', 'Mej_Ye_theta')
-  files = [f for f in os.listdir(idir) if f.endswith(".npy")]
-  files.sort(key=lambda f: int(f.split(".")[0].split("_")[-1]))
-
-  Ber_data = []
-  Geo_data = []
-  Ber_time = []
-  Geo_time = []
-  vmax     = 0.0
-  for file in files:
-    criterion = file.split(".")[0].split("_")[-2]
-    time = int(file.split(".")[0].split("_")[-1])
-
-    if criterion == "Ber":
-      temp = np.load(os.path.join(idir, file))
-      Ber_data.append(temp)
-      Ber_time.append(t_ms(time))
-      vmax = max(temp.max(), vmax)
-    elif criterion == "geo":
-      temp = np.load(os.path.join(idir, file))
-      Geo_data.append(temp)
-      Geo_time.append(t_ms(time))
-      vmax = max(temp.max(), vmax)
-    else:
-      raise ValueError("Wrong criterion encountered!")
-
-  # Create the figures
-  for i, time in enumerate(Ber_time):
-    if i % 100 == 0:
-      print(f'Frame {i} / {len(Ber_time)} complete...')
-
-    # Prepare data and plotting utils
-    masked_ber = np.ma.masked_less_equal(Ber_data[i].T, 0.0)
-    masked_geo = np.ma.masked_less_equal(Geo_data[i].T, 0.0)
-    norm = LogNorm(vmin=vmax / 1e5, vmax=vmax)
-
-    fig, ax = plt.subplots(1,2,figsize=(15,6))
-
-    # Data to be plotted
-    ber = ax[0].pcolormesh(Ye_centers, Thet_centers, masked_ber, cmap='viridis', norm=norm)
-    geo = ax[1].pcolormesh(Ye_centers, Thet_centers, masked_geo, cmap='viridis', norm=norm)
-
-    # Labels
-    ax[0].set_xlabel(r'$Y_e$')
-    ax[0].set_ylabel(r'$\theta$')
-    ax[1].set_xlabel(r'$Y_e$')
-    ax[0].set_title('Bernoulli')
-    ax[1].set_title('Geodesic')
-
-    # X-/Y-ranges
-    ax[0].set_xlim(0.0, 0.5)
-    ax[0].set_ylim(0.0, np.pi)
-    ax[1].set_xlim(0.0, 0.5)
-    ax[1].set_ylim(0.0, np.pi)
-
-    # Theta tick modification
-    ticks = [0, np.pi/4, np.pi/2, 3*np.pi/4, np.pi]
-    labels = [r'$0$', r'$\frac{\pi}{4}$', r'$\pi/2$', r'$\frac{3\pi}{4}$', r'$\pi$']
-    ax[0].set_yticks(ticks)
-    ax[0].set_yticklabels(labels)
-    ax[1].set_yticks(ticks)
-    ax[1].set_yticklabels(labels)
-
-    fig.suptitle(f"$T - T_{{merger}}$ = {time:.2f}ms")
-    fig.tight_layout()
-
-    # Colormap
-    cbar_geo = fig.colorbar(geo, ax=ax, pad=0.01, label=r'$M$  [$M_\odot$]')
-    cbar_geo.ax.set_ylabel(r'$M$  [$M_\odot$]')
-
-    # Text box with useful information
-    props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
-    fig.text(0.01, 0.99, f'R = {radius:g} $M_\\odot$', fontsize=12,
-            ha='left', verticalalignment='top', bbox=props)
-
-    out = os.path.join(adir, 'iteration', 'Mej_Ye_theta', f'fig_ye_theta_{i:05d}.png')
-    fig.savefig(out, dpi=150, bbox_inches='tight')
-    plt.close(fig)
+  plot_quantity_theta_evolution(adir, radius, Ye_centers, Thet_centers, t_ms,
+                                'Mej_Ye_theta', 'fig_ye_theta', r'$Y_e$', (0.0, 0.5))
 
 
 def plot_ye_theta(adir: str, radius: float, Ye_centers: np.ndarray, Thet_centers: np.ndarray,
@@ -519,54 +617,8 @@ def plot_ye_theta(adir: str, radius: float, Ye_centers: np.ndarray, Thet_centers
   Returns:
   None.
   """
-  from matplotlib.colors import LogNorm
-
-  # Prepare data and plotting utils
-  masked_ber = np.ma.masked_less_equal(Ye_theta_Ber.T, 0.0)
-  masked_geo = np.ma.masked_less_equal(Ye_theta_geo.T, 0.0)
-  vmax = max(Ye_theta_Ber.max(), Ye_theta_geo.max())
-  norm = LogNorm(vmin=vmax / 1e5, vmax=vmax)
-
-  fig, ax = plt.subplots(1,2,figsize=(15,6))
-
-  # Data to be plotted
-  ber = ax[0].pcolormesh(Ye_centers, Thet_centers, masked_ber, cmap='viridis', norm=norm)
-  geo = ax[1].pcolormesh(Ye_centers, Thet_centers, masked_geo, cmap='viridis', norm=norm)
-
-  # Labels
-  ax[0].set_xlabel(r'$Y_e$')
-  ax[0].set_ylabel(r'$\theta$')
-  ax[1].set_xlabel(r'$Y_e$')
-  ax[0].set_title('Bernoulli')
-  ax[1].set_title('Geodesic')
-
-  # X-/Y-ranges
-  ax[0].set_xlim(0.0, 0.5)
-  ax[0].set_ylim(0.0, np.pi)
-  ax[1].set_xlim(0.0, 0.5)
-  ax[1].set_ylim(0.0, np.pi)
-
-  # Theta tick modification
-  ticks = [0, np.pi/4, np.pi/2, 3*np.pi/4, np.pi]
-  labels = [r'$0$', r'$\frac{\pi}{4}$', r'$\pi/2$', r'$\frac{3\pi}{4}$', r'$\pi$']
-  ax[0].set_yticks(ticks)
-  ax[0].set_yticklabels(labels)
-  ax[1].set_yticks(ticks)
-  ax[1].set_yticklabels(labels)
-
-  fig.tight_layout()
-
-  # Colormap
-  cbar_geo = fig.colorbar(geo, ax=ax, pad=0.01, label=r'$M$  [$M_\odot$]')
-  cbar_geo.ax.set_ylabel(r'$M$  [$M_\odot$]')
-
-  # Text box with useful information
-  props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
-  fig.text(0.01, 0.99, f'R = {radius:g} $M_\\odot$', fontsize=12,
-          ha='left', verticalalignment='top', bbox=props)
-
-  out = os.path.join(adir, 'fig_ye_theta.png')
-  fig.savefig(out, dpi=150, bbox_inches='tight')
+  plot_quantity_theta(adir, radius, Ye_centers, Thet_centers, Ye_theta_Ber, Ye_theta_geo,
+                      r'$Y_e$', (0.0, 0.5), 'fig_ye_theta.png')
 
 
 def edges_from_centers(centers: np.ndarray) -> np.ndarray:
@@ -586,21 +638,33 @@ def edges_from_centers(centers: np.ndarray) -> np.ndarray:
   return np.concatenate([[first], mids, [last]])
 
 
-def plot_ye_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: float) -> None:
+def plot_quantity_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray],
+                            radius: float, subdir: str, ylabel: str,
+                            ylim: tuple[float, float], out_name: str, scale: float = 1.0,
+                            cbar_label: str = r'$M$  [$M_\odot$]') -> None:
   """
-  Time-vs-Y_e maps of the per-bin ejected mass, one panel per criterion, from the
-  per-iteration histograms <adir>/iteration/Mej_Ye_<crit>_<time>.txt. Empty cells
-  are left blank.
+  Time-vs-quantity maps of the per-bin ejecta, one panel per criterion, from the
+  per-iteration histograms <adir>/iteration/<subdir>/<name>_<crit>_<time>.txt.
+  Empty cells are left blank.
 
   Parameters:
   adir (str): Analysis directory; the figure goes there too.
   t_ms (callable): Converts the time [M_sun] to the plotted time [ms].
   radius (float): Extraction radius [M_sun].
+  subdir (str): Per-iteration subdirectory.
+  ylabel (str): Label of the quantity axis.
+  ylim (tuple): Range of the quantity axis.
+  out_name (str): Output file name inside adir.
+  scale (float): Factor applied to the stored values before plotting.
+  cbar_label (str): Color-bar label.
 
   Returns:
   None.
   """
-  idir = os.path.join(adir, 'iteration', 'Mej_Ye')
+  idir = os.path.join(adir, 'iteration', subdir)
+  if not os.path.isdir(idir):
+    print(f'  {idir} not found; skipping.')
+    return
 
   # Group the per-iteration files by ejecta criterion, sorted in time.
   # Filenames look like ``Mej_Ye_geo_00500.txt`` -> criterion 'geo', time 500.
@@ -619,19 +683,19 @@ def plot_ye_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radiu
   labels = {'geo': 'Geodesic', 'Ber': 'Bernoulli'}
   criteria = sorted(per_crit)
 
-  # Load every criterion into (Ntime, Nye) mass arrays sharing the Ye grid.
+  # Load every criterion into (Ntime, Nx) arrays sharing the quantity grid.
   data = {}
-  ye_centers = None
+  x_centers = None
   vmax = 0.0
   for crit in criteria:
     entries = sorted(per_crit[crit])
     times = np.array([t for t, _ in entries], dtype=float)
     stack = np.array([np.loadtxt(os.path.join(idir, f)) for _, f in entries])
-    if ye_centers is None:
-      ye_centers = stack[0, :, 0]
-    mass = stack[:, :, 1]                        # (Ntime, Nye)
-    data[crit] = (times, mass)
-    vmax = max(vmax, mass.max())
+    if x_centers is None:
+      x_centers = stack[0, :, 0]
+    values = stack[:, :, 1] * scale              # (Ntime, Nx)
+    data[crit] = (times, values)
+    vmax = max(vmax, values.max())
 
   if vmax <= 0:
     print("  All per-iteration histograms are empty; skipping.")
@@ -640,7 +704,7 @@ def plot_ye_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radiu
   from matplotlib.colors import LogNorm
 
   norm = LogNorm(vmin=vmax / 1e5, vmax=vmax)
-  y_edges = edges_from_centers(ye_centers)
+  y_edges = edges_from_centers(x_centers)
 
   fig, axes = plt.subplots(1, 2, figsize=(15, 6),
                            sharex=True, sharey=True, squeeze=False)
@@ -648,30 +712,64 @@ def plot_ye_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radiu
 
   mesh = None
   for ax, crit in zip(axes, criteria):
-    times, mass = data[crit]
+    times, values = data[crit]
     x_edges = edges_from_centers(t_ms(times))
 
     # Blank out empty bins so they render white, as in the reference figure.
-    masked = np.ma.masked_less_equal(mass.T, 0.0)   # (Nye, Ntime)
+    masked = np.ma.masked_less_equal(values.T, 0.0)   # (Nx, Ntime)
     mesh = ax.pcolormesh(x_edges, y_edges, masked,
                          norm=norm, cmap='viridis', shading='flat')
     ax.set_xlabel(r'$t - t_\mathrm{merger}$ [ms]')
-    ax.set_ylim(0, 0.5)
+    ax.set_ylim(*ylim)
     ax.set_title(labels.get(crit, crit))
-  axes[0].set_ylabel(r'$Y_e$')
+  axes[0].set_ylabel(ylabel)
 
   fig.tight_layout()
 
-  cbar = fig.colorbar(mesh, ax=axes, pad=0.01, label=r'$M$  [$M_\odot$]')
-  cbar.ax.set_ylabel(r'$M$  [$M_\odot$]')
+  cbar = fig.colorbar(mesh, ax=axes, pad=0.01, label=cbar_label)
+  cbar.ax.set_ylabel(cbar_label)
+  _radius_box(fig, radius)
 
-  props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
-  fig.text(0.01, 0.99, f'R = {radius:g} $M_\\odot$', fontsize=12,
-          ha='left', verticalalignment='top', bbox=props)
-
-  out = os.path.join(adir, 'fig_ejecta_ye_evolution.png')
+  out = os.path.join(adir, out_name)
   fig.savefig(out, dpi=150, bbox_inches='tight')
+  plt.close(fig)
   print(f'Saved {out}')
+
+
+def plot_ye_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: float) -> None:
+  """
+  Time-vs-Y_e maps of the per-bin ejected mass, one panel per criterion, from the
+  per-iteration histograms <adir>/iteration/Mej_Ye/Mej_Ye_<crit>_<time>.txt.
+
+  Parameters:
+  adir (str): Analysis directory; the figure goes there too.
+  t_ms (callable): Converts the time [M_sun] to the plotted time [ms].
+  radius (float): Extraction radius [M_sun].
+
+  Returns:
+  None.
+  """
+  plot_quantity_evolution(adir, t_ms, radius, 'Mej_Ye', r'$Y_e$', (0, 0.5),
+                          'fig_ejecta_ye_evolution.png')
+
+
+def plot_vinf_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray],
+                        radius: float) -> None:
+  """
+  Time-vs-v_inf maps of the per-bin ejection rate, one panel per criterion, from
+  the per-iteration histograms <adir>/iteration/Mej_vinf/Mej_vinf_<crit>_<time>.txt.
+
+  Parameters:
+  adir (str): Analysis directory; the figure goes there too.
+  t_ms (callable): Converts the time [M_sun] to the plotted time [ms].
+  radius (float): Extraction radius [M_sun].
+
+  Returns:
+  None.
+  """
+  plot_quantity_evolution(adir, t_ms, radius, 'Mej_vinf', r'$v_\infty$ [$c$]', (0, 1),
+                          'fig_ejecta_vinf_evolution.png', scale=1.0 / MSUN_TO_MS,
+                          cbar_label=RATE_CBAR_LABEL)
 
 
 def plot_neutrino(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], t_merger_ms: float,
@@ -771,6 +869,10 @@ def main(argv: list[str] | None = None) -> None:
                       help="Worker processes for rendering Poynting-flux frames. Default: 1.")
   parser.add_argument("--ye-evo", action="store_true", help="Make Ye evolution analysis.")
   parser.add_argument("--ye-theta-evo", action="store_true", help="Make Ye-theta-evolution analysis.")
+  parser.add_argument("--vinf-evo", action="store_true",
+                      help="Make v_inf evolution map (needs per-iteration output).")
+  parser.add_argument("--vinf-theta-evo", action="store_true",
+                      help="Make v_inf-theta map and per-iteration frames.")
   args = parser.parse_args(argv)
 
   adir = args.output_dir
@@ -811,7 +913,8 @@ def main(argv: list[str] | None = None) -> None:
 
   if not args.no_ejecta:
     plot_ejecta(adir, t_ms_merger, args.radius, args.poynting,
-                args.ye_evo, args.ye_theta_evo, args.nprocs)
+                args.ye_evo, args.ye_theta_evo, args.nprocs,
+                vinf_evo=args.vinf_evo, vinf_theta_evo=args.vinf_theta_evo)
   if not args.no_neutrino:
     plot_neutrino(adir, nu_t_ms, t_merger_ms, nu_xlabel, nu_xlim, args.radius)
 
