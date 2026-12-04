@@ -105,7 +105,7 @@ script only holds its own physics:
 
 ### Full-run simulation visualization
 ```SystemPlotter``` combines every batchtools ```output-XXXX``` restart segment (see note above) of an AthenaK run and renders 1-D history/time-series plots plus parallel 2-D slice frames
-(density, temperature, Y_e, radiation-M1 fields, neutrino energies) with optional
+(density, temperature, Y_e, radiation-M1 fields, neutrino energies, and surface stability criteria (Schwarzschild/Ledoux)) with optional
 compact-object tracker, black-hole apparent-horizon and AMR-grid overlays.
 Physical quantities are converted through ```kplot.system.units```
 (```code```/```cgs```/```ngs```). The slice plane is selectable

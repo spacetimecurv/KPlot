@@ -35,7 +35,7 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import numpy as np
-from matplotlib.colors import LogNorm, Normalize, to_rgba
+from matplotlib.colors import LogNorm, Normalize, to_rgba, SymLogNorm
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from matplotlib.collections import LineCollection
 
@@ -116,6 +116,10 @@ _SCALES = {
   ('avg_energy', 'cgs'): au.CODE2MEV_AVGENE,
   ('nu_energy',  'ngs'): au.CODE2MEV_AVGENE,
   ('nu_energy',  'cgs'): au.CODE2MEV_AVGENE,
+  ('stab_A_L',   'cgs'): 1/au.unit_len_cgs,
+  ('stab_A_L',   'ngs'): 1.0e5/au.unit_len_cgs,
+  ('stab_A_S',   'cgs'): 1/au.unit_len_cgs,
+  ('stab_A_S',   'ngs'): 1.0e5/au.unit_len_cgs,
 }
 
 # Axis / colorbar labels: (var, units) -> LaTeX string
@@ -178,10 +182,17 @@ _LABELS = {
   ('alpha',     'code'): r"$\alpha$",
   ('alpha',     'ngs' ): r"$\alpha$",
   ('alpha',     'cgs' ): r"$\alpha$",
+  ('stab_A_L',  'code'): r"$A_L~[\mathrm{M}_\odot^{-1}]$  ($<0$ stable)",
+  ('stab_A_L',  'cgs' ): r"$A_L~[\mathrm{cm}^{-1}]$  ($<0$ stable)",
+  ('stab_A_L',  'ngs' ): r"$A_L~[\mathrm{km}^{-1}]$  ($<0$ stable)",
+  ('stab_A_S',  'code'): r"$A_S~[\mathrm{M}_\odot^{-1}]$  ($<0$ stable)",
+  ('stab_A_S',  'cgs' ): r"$A_S~[\mathrm{cm}^{-1}]$  ($<0$ stable)",
+  ('stab_A_S',  'ngs' ): r"$A_S~[\mathrm{km}^{-1}]$  ($<0$ stable)",
 }
 
 # Variables that use a linear (not log) colorscale
 _LINEAR_VARS = {'temperature', 's_00', 'nu_energy', 'alpha'}
+_SYMLOG_VARS = {'stab_A_S': 1e-2, 'stab_A_L': 1e-2} # linthreshold in code units
 
 # Convert geometrized to physical units.
 MSUN_TO_KM = au.unit_len_cgs / 1.0e5
@@ -237,6 +248,8 @@ _CODE_VMIN = {
   'alpha':       0.0,
   'avg_energy':  1e-4,
   'nu_energy':   0.0 / au.CODE2MEV_AVGENE,
+  'stab_A_S':    -10.0,
+  'stab_A_L':    -10.0,
 }
 _CODE_VMAX = {
   'dens':        2e15 / au.CODE2CGS_DENS,  # ~ 3.2e-3
@@ -253,6 +266,8 @@ _CODE_VMAX = {
   'alpha':       1.0,
   'avg_energy':  1e-3,
   'nu_energy':   300.0 / au.CODE2MEV_AVGENE,
+  'stab_A_S':    10.0,
+  'stab_A_L':    10.0,
 }
 
 # Load the sections specified by the user.
@@ -326,6 +341,7 @@ SECTIONS = [
   "s00_avg", "avg_energy",
   "conH", "conM", "conC", "conZ",
   "nu_energy", "nu_energy1", "nu_energy2",
+  "A_L_stab", "A_S_stab",
 ]
 
 # ---------------------------------------------------------------------------
@@ -695,7 +711,7 @@ def _resample_uniform(data: BinaryData, var: str, extent: tuple,
 # Draw density contours.
 def draw_density_contours(ax: plt.Axes, fpath: str | None, levels: tuple | None,
                           extent: tuple | None, coord_scale: float = 1.0,
-                          color: str = "w", linewidth: float = 0.6) -> None:
+                          color: str = "k", linewidth: float = 0.6) -> None:
   """
   Overlay density contours from a primitive-variable slice.
 
@@ -1753,6 +1769,33 @@ def _calc_average_energy(rE: np.ndarray, rN: np.ndarray) -> np.ndarray:
     return np.where(rN > 0, rE / rN, 0.0)
 
 # ---------------------------------------------------------------------------
+# Masked MHD stability criteria (Schwarzschild/Ledoux)
+# ---------------------------------------------------------------------------
+def _masked_A(A: np.ndarray, rho: np.ndarray, rho_cut: float, jump: float) -> np.ndarray:
+  """
+  Mask A(L/S) where the stellar matter is absent or the density jumps between neighbours.
+
+  Parameters:
+  A (np.ndarray)  : Stability discriminant on one block.
+  rho (np.ndarray): Rest-mass density on the same block (code units).
+  rho_cut (float) : Minimum density in code units.
+  jump (float)    : Largest allowed |log10 rho| difference to a neighbour.
+
+  Returns:
+  A with masked cells set to NaN.
+  """
+  out = np.array(A, dtype=float)
+  lr = np.log10(np.maximum(rho, 1e-300))
+  bad = rho < rho_cut
+  d = np.zeros_like(lr)
+  d[:, 1:] = np.maximum(d[:, 1:], np.abs(lr[:, 1:] - lr[:, :-1]))
+  d[:, :-1] = np.maximum(d[:, :-1], np.abs(lr[:, 1:] - lr[:, :-1]))
+  d[1:, :] = np.maximum(d[1:, :], np.abs(lr[1:, :] - lr[:-1, :]))
+  d[:-1, :] = np.maximum(d[:-1, :], np.abs(lr[1:, :] - lr[:-1, :]))
+  out[bad | (d > jump)] = np.nan
+  return out
+
+# ---------------------------------------------------------------------------
 # Area-weighted average Y_e (s_00) time series
 # ---------------------------------------------------------------------------
 # Compute the average Ye on a given slice per worker.
@@ -2043,7 +2086,15 @@ class SystemPlotter:
     cmap = u_cmap or cmap
     if u_lo is not None: lo = u_lo
     if u_hi is not None: hi = u_hi
-    norm = LogNorm(vmin=lo, vmax=hi) if use_log else Normalize(vmin=lo, vmax=hi)
+    if var_key in _SYMLOG_VARS:
+      linthresh = 10.0**np.round(np.log10(_SYMLOG_VARS[var_key] * scale))
+      norm = SymLogNorm(linthresh=linthresh, vmin=lo, vmax=hi, base=10)
+      cmap = mpl.colormaps[cmap].copy()
+      cmap.set_bad("0.75") # masked cells grey
+    elif use_log:
+      norm = LogNorm(vmin=lo, vmax=hi)
+    else:
+      norm = Normalize(vmin=lo, vmax=hi)
     render_frames_all(self.output_dirs, self.figpath,
                       file_prefix=file_prefix, var_name=var_name,
                       cmap=cmap, norm=norm, label=label,
@@ -2318,6 +2369,30 @@ class SystemPlotter:
                       section, cmap="viridis", var_key="nu_energy",
                       derived=(_calc_average_energy, [f"E:{species}", f"N:{species}"]))
 
+  def AS(self) -> None:
+    """
+    Render the Schwarzschild discriminant A_S frames (masked outside the star).
+
+    Returns:
+    None.
+    """
+    self.render_field("derived:stab_A_S", "A_S_stab", cmap="RdBu_r", var_key="stab_A_S",
+                      print_minmax=False,
+                      derived=(functools.partial(_masked_A, rho_cut=1e-12, jump=2.0),
+                               ["stab_A_S", "dens"]))
+
+  def AL(self) -> None:
+    """
+    Render the Ledoux discriminant A_L frames (masked outside the star).
+
+    Returns:
+    None.
+    """
+    self.render_field("derived:stab_A_L", "A_L_stab", cmap="RdBu_r", var_key="stab_A_L",
+                      print_minmax=False,
+                      derived=(functools.partial(_masked_A, rho_cut=1e-12, jump=2.0),
+                                ["stab_A_L", "dens"]))
+
   # Dispatch table mapping the section name to the render function.
   def _dispatch_table(self) -> dict[str, Callable[[], None]]:
     """
@@ -2348,6 +2423,8 @@ class SystemPlotter:
       "alpha":       self.alpha,
       "s00_avg":     self.s00_avg,
       "avg_energy":  self.avg_energy,
+      "A_L_stab":    self.AL,
+      "A_S_stab":    self.AS,
     }
     for section, species, label in _NU_ENERGY_SECTIONS:
       table[section] = (lambda sec=section, sp=species, lb=label:
