@@ -109,7 +109,8 @@ class HorizonFinder:
       f.seek(self._shape_locs[1][i])
       return np.array(f.readline().split(), dtype=float)
 
-  def draw_horizon(self, ax: plt.Axes, plane: str, time: float, scale: float = 1.0) -> None:
+  def draw_horizon(self, ax: plt.Axes, plane: str, time: float, scale: float = 1.0,
+                   center: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> None:
     """
     Draw the horizon shape on an axis object.
 
@@ -118,6 +119,7 @@ class HorizonFinder:
     plane   (str): which plane to draw.
     time  (float): time of the slice.
     scale (float): scale of the horizon.
+    center (tuple): coordinate position of BH.
 
     Returns: None.
     """
@@ -125,7 +127,8 @@ class HorizonFinder:
     # the row comes from the first/second letter of the specified 
     # plane). 
     psi = np.linspace(0.0, 2.0 * np.pi, 361)
-    e1, e2 = np.eye(3)['xyz'.index(plane[0])], np.eye(3)['xyz'.index(plane[1])]
+    i1, i2 = 'xyz'.index(plane[0]), 'xyz'.index(plane[1])
+    e1, e2 = np.eye(3)[i1], np.eye(3)[i2]
     
     # 3D unit direction and the radius along each direction.
     d = np.outer(np.cos(psi), e1) + np.outer(np.sin(psi), e2)
@@ -133,7 +136,8 @@ class HorizonFinder:
                                   np.arctan2(d[:,1], d[:,0]))
 
     # Draw.
-    ax.fill(scale * r * np.cos(psi), scale * r * np.sin(psi), color="black")
+    c = np.asarray(center, dtype=float)
+    ax.fill(scale * (c[i1] + r * np.cos(psi)), scale * (c[i2] + r * np.sin(psi)), color="black")
 
   @staticmethod
   def shape_radius(coeffs: np.ndarray, theta: np.ndarray, phi: np.ndarray) -> np.ndarray:
