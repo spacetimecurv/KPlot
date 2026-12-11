@@ -20,7 +20,7 @@ from scipy.integrate import cumulative_trapezoid
 from kplot.system.units import CGS, GEOMETRIC_SOLAR
 from kplot.system.horizon import HorizonFinder
 from kplot.system.tracker import Tracker
-from kplot.system.checkpoints import find_segments
+from kplot.utils.catalog import find_segments
 import kplot.utils.bin3d as bc
 
 # Animation keys.

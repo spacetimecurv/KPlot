@@ -8,6 +8,7 @@ different blocks are matched by their cycle.
 """
 
 # Built-in libraries.
+import glob
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +18,6 @@ from dataclasses import dataclass, field
 import numpy as np
 
 # KPlot utility.
-from kplot.system.checkpoints import find_segments
 from .bin3d import read_bin_header
 from .sph import RADIUS_TOL, read_header, read_layout
 
@@ -101,6 +101,24 @@ def _bin_stamp(path: str) -> tuple:
 def _sph_stamp(path: str) -> tuple:
   h = read_header(path)
   return int(h.get('cycle', -1)), float(h['time'])
+
+
+def find_segments(simpath: str, batchtools: bool = True) -> list[str]:
+  """
+  Find the output-XXXX segment directories of a simulation.
+
+  Parameters:
+  simpath     (str): simulation directory.
+  batchtools (bool): whether simpath holds batchtools output-XXXX segments.
+
+  Returns:
+  sorted list of segment directories, or [simpath] if there are none.
+  """
+  if not batchtools:
+    return [simpath]
+  dirs = sorted(d for d in glob.glob(os.path.join(simpath, "output-[0-9]*"))
+                if os.path.isdir(d))
+  return dirs or [simpath]
 
 
 def dump_dirs(simpath: str, kind: str, batchtools: bool = True) -> list[str]:

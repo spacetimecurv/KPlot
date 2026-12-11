@@ -21,7 +21,7 @@ def parse_par_dump(header: list) -> dict:
   """
   pars, block = {}, None
   for line in header:
-    line = line.strip()
+    line = line.split("#", 1)[0].strip()
     if line.startswith("<") and line.endswith(">"):
       block = line[1:-1]
       pars.setdefault(block, {})
