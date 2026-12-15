@@ -13,9 +13,14 @@ import configparser
 from pathlib import Path
 from collections import defaultdict
 
+# Third-party libraries.
+from watpy.wave.gwutils import ret_time
+
 # KPlot utility.
+from kplot.sphere.mergertime import merger_time 
 from kplot.system.history import History
 from kplot.system.horizon import HorizonFinder
+from kplot.system.waveforms import Waveform
 from kplot.utils.cli import get_opt
 
 
@@ -44,23 +49,37 @@ if __name__ == '__main__':
   outdir.mkdir(parents=True, exist_ok=True)
 
   # -------------------------------------------------
-  # 4. Horizon data.
-  # TODO: move this further back after the sphere analysis to get merger time.
+  # 4. Waveform data.
+  wave_out    = outdir / "wave"
+  wave_out.mkdir(parents=True, exist_ok=True)
+  wave_radius = get_opt(cp["waveform"], "radius", float, default=300.0)
+  wave_madm   = get_opt(cp["waveform"], "madm", float)
+  wave_jang   = get_opt(cp["waveform"], "jang", float)
+  wave        = Waveform(simpath, wave_radius, wave_madm, wave_jang, batch)
+
+  t_merger = None
+  if wave.psi4_data is not None:
+    wave.merger_time()
+    t_merger = ret_time(wave.t_merger, wave_radius, wave_madm)
+
+  wave.plot_strain(wave_out)
+
+  # -------------------------------------------------
+  # 5. Horizon data.
   horizon_out   = outdir / "horizon"
   horizon_out.mkdir(parents=True, exist_ok=True)
   horizon_index = get_opt(cp["horizon"], "index", int, default=0)
   horizon_mbh   = get_opt(cp["horizon"], "mbh", float)
   horizon_chibh = get_opt(cp["horizon"], "chibh", float)
   horizon = HorizonFinder(simpath, jobname, horizon_index, batch)
-  horizon.plot_horizon(horizon_out, None, horizon_mbh, horizon_chibh) # TODO: add merger_time as argument
+  horizon.plot_horizon(horizon_out, t_merger, horizon_mbh, horizon_chibh) 
 
   # -------------------------------------------------
-  # 5. History data.
-  # TODO: move this further back after the sphere analysis to get merger time.
+  # 6. History data.
   history_out = outdir / "history"
   history_out.mkdir(parents=True, exist_ok=True)
   history_kind = get_opt(cp["history"], "kind", lambda v: [x.strip() for x in v.split(",")], default=[])
   for k in history_kind:
     history = History(simpath, jobname, k, batch)
-    history.plot_history(history_out, None) # TODO: add merger_time as argument
+    history.plot_history(history_out, t_merger)
   

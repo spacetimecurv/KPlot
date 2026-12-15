@@ -56,6 +56,7 @@ class HorizonFinder:
     self.shape_paths  = []
     self.shape_times  = None
     self._shape_locs  = None
+    self.prefix       = Path(simpath).resolve().name
 
     # Load the data.
     self.load_horizon_data()
@@ -284,5 +285,5 @@ class HorizonFinder:
     xlabel = r"$t$ [ms]" if merger_time is None else r"$t - t_\mathrm{mrg}$ [ms]"
     ax[3].set_xlabel(xlabel)
 
-    plt.savefig(output_path / f"{self.jobname}_horizon_{self.index}_data.png", dpi=150)
+    plt.savefig(output_path / f"{self.prefix}_horizon_{self.index}_data.png", dpi=150)
     plt.close(fig)

@@ -1,10 +1,14 @@
 """Utility for waveform analysis."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Import necessary standard libaries.
 import re
 import os
 from collections import defaultdict
 import math
+from pathlib import Path
 
 # Import necessary third-party libraries.
 import numpy as np
@@ -16,27 +20,46 @@ from watpy.wave.gwutils import fixed_freq_int_1
 from watpy.utils.num import diff1
 from scipy.integrate import cumulative_trapezoid
 
+# KPlot utility.
+from kplot.utils.catalog import load_file_segments
+from kplot.utils.plotting import STYLE
+
+
+# =============================================================
+# AthenaK file templates.
+# =============================================================
+# AthenaK file name (CHANGE if code changes convention).
+WAVEFORM_FILE = "waveforms/rpsi4_{part}_{radius}.txt"
+
+
+# =============================================================
+# Waveform class.
+# =============================================================
 # Define the waveform reader class.
 class Waveform:
   """
   A class to handle waveform data from AthenaK output files.
   """
 
-  def __init__(self, waveform_path: str, radius_key: str, Mass: float, Omega: float) -> None:
+  def __init__(self, simpath: str, radius: float, Mass: float, Omega: float,
+               batchtools: bool = True) -> None:
     """
     Initialize the Waveform class with the path to the waveform files.
 
     Parameters:
-    waveform_path (str): The path to the waveform files.
-    radius_key    (str): Radius key for the psi4 data, e.g. '0300'.
+    simpath       (str): The path to the simulation directory.
+    radius      (float): Radius for the extraction.
     Mass        (float): Mass of the binary.
     Omega       (float): Orbital angular frequency.
+    batchtools   (bool): Whether batchtools segments are used.
     """
-    self.waveform_path = waveform_path
+    self.simpath       = simpath
+    self.batchtools    = batchtools
+    self.prefix        = Path(simpath).resolve().name
 
     # Binary-specific parameters.
-    self.radius_key    = radius_key
-    self.radius        = int(self.radius_key)
+    self.radius        = int(round(float(radius)))
+    self.radius_key    = f"{self.radius:04d}"
     self.Mass          = Mass
     self.Omega         = Omega
 
@@ -54,46 +77,37 @@ class Waveform:
     self.vkick         = None
     self.v0            = None
 
+  @staticmethod
+  def _read_psi4_file(path: str) -> dict:
+    """Read one rpsi4 file into a {mode: data} dict."""
+    with open(path) as f:
+      header = [h.split(":")[1] for h in f.readline().lstrip("#").split()]
+      rows   = [l for l in f if not l.startswith("#") and len(l.split()) >= len(header)]
+    data = np.loadtxt(rows, usecols=range(len(header)), ndmin=2)
+    return {name: data[:,i] for i, name in enumerate(header)}
+
+  
   def load_psi4_data(self) -> None:
-    """
-    Load the waveform data from the specified files path into self.psi4_data.
+    """Load the psi4 data at extraction radius into self.psi4_data (None if missing)."""
+    parts = {}
+    for part in ("real", "imag"):
+      name = WAVEFORM_FILE.format(part=part, radius=self.radius_key)
+      parts[part] = load_file_segments(self.simpath, name, self._read_psi4_file, self.batchtools)
+    
+    if parts["real"] is None or parts["imag"] is None:
+      self.psi4_data = None
+      return
 
-    Returns:
-    None.
-    """
-    if not os.path.exists(self.waveform_path):
-      raise FileNotFoundError(f"Waveform file not found at: {self.waveform_path}")
+    # Keep overlapping times.
+    time, i_re, i_im = np.intersect1d(parts["real"].pop("time"), parts["imag"].pop("time"),
+                                      return_indices=True)
 
-    data = defaultdict(lambda: defaultdict(dict))
+    self.psi4_data = {self.radius_key: {
+      "time": time,
+      "real": {mode: v[i_re] for mode, v in parts["real"].items()},
+      "imag": {mode: v[i_im] for mode, v in parts["imag"].items()},
+    }}
 
-    # Read the files from the waveforms directory.
-    regex_pattern = r"rpsi4_(real|imag)_(\d+)\.txt"
-    for file in sorted(os.listdir(self.waveform_path)):
-      # Extract the extraction radius and real/imag.
-      regex = re.compile(regex_pattern)
-      m = regex.search(file)
-      if not m:
-        continue
-      kind, radius = m.groups()
-
-      # Load the data.
-      file_path = os.path.join(self.waveform_path, file)
-
-      with open(file_path, "r") as f:
-        header = [t.split(":")[1] for t in f.readline().lstrip("#").split()]
-
-      data_array = np.loadtxt(file_path, comments="#")
-
-      # Fill the dictionary.
-      for i, name in enumerate(header[1:], start=1):
-        data[radius][kind][name] = data_array[:,i]
-
-      data[radius]["time"] = data_array[:, 0]
-
-    self.psi4_data = data
-
-    if self.psi4_data is not None:
-      print("Psi4 data successfully loaded.")
 
   def retarded_time(self) -> None:
     """
@@ -126,6 +140,7 @@ class Waveform:
       if "time" in self.psi4_data[radius]:
         self.psi4_data[radius]["time"] -= rs
 
+
   def merger_time(self) -> None:
     """
     Compute the merger time [M_sun] from the peak of the (2,2) mode and store
@@ -144,6 +159,7 @@ class Waveform:
     t_merger = float(self.psi4_data[rstr]['time'][i_peak])
     self.t_merger = t_merger
 
+
   # Some waveform utility.
   @staticmethod
   def phase(signal: np.ndarray) -> np.ndarray:
@@ -158,6 +174,7 @@ class Waveform:
     Unwrapped phase.
     """
     return -np.unwrap(np.angle(signal))
+
 
   # Taken from watpy wave/wave.py.
   @staticmethod
@@ -174,6 +191,7 @@ class Waveform:
     """
     return np.abs(signal)
 
+
   @staticmethod
   def phi_dot(time: np.ndarray, signal: np.ndarray) -> np.ndarray:
     """
@@ -189,6 +207,7 @@ class Waveform:
     """
     phase_to_diff = Waveform.phase(signal)
     return diff1(time, phase_to_diff, pad=True)
+
 
   # Compute the strain and frequency.
   def strain(self, mode_key: str = '22', cutoff: float | None = None) -> None:
@@ -232,41 +251,44 @@ class Waveform:
 
     self.strain_data = strain_data
 
+
   # Plot the strain.
-  def plot_strain(self, tmin: float = 0.0, tmax: float | None = None,
-                  output_dir: str | None = None) -> None:
+  @mpl.rc_context(STYLE)
+  def plot_strain(self, output_dir: Path) -> None:
     """
     Plot the strain.
 
     Parameters:
-    tmin (float): Minimum time for the plotting window.
-    tmax (float): Maximum time for the plotting window.
     output_dir (str): Output directory to store the plot.
 
     Returns:
     None.
     """
-    if self.strain_data is None:
-      raise ValueError("Strain data not computed. Call strain() first.")
+    if self.psi4_data is None:
+      print(f"  Skipping waveform plot: no data!")
+      return
+
+    # Load the strain.
+    self.strain()
+    self.merger_time()
 
     # Amplitude and retarded time.
     amp = np.abs(self.strain_data['Strain'])
     u_wave = self.strain_data['Ret. time']
 
-    fig, ax = plt.subplots(1,1,figsize=(8,5))
+    fig, ax = plt.subplots(1, 1, figsize=(10,5))
     ax.plot(u_wave, self.strain_data["Strain"].real, color='purple',
-            linewidth=0.5)
-    ax.plot(u_wave, amp, color='black', ls='solid', lw=0.5)
-    ax.plot(u_wave, -amp, color='black', ls='solid', lw=0.5)
-    ax.set_xlim([tmin, tmax])
+            linewidth=1.5)
+    ax.plot(u_wave, amp, color='black', ls='solid', lw=1.0)
+    ax.plot(u_wave, -amp, color='black', ls='solid', lw=1.0)
+    ax.set_xlim(0.0, self.t_merger + 100.0)
     ax.set_xlabel(r'$u/M$')
     ax.set_ylabel(r'$\Re h_{22}/M$')
 
     fig.tight_layout()
-    if output_dir is not None:
-      plt.savefig(os.path.join(output_dir, 'strain.png'), dpi=150)
-    else:
-      plt.show()
+    plt.savefig(output_dir / f"{self.prefix}_waveform_data_r{self.radius}.png", dpi=150)
+    plt.close(fig)
+
 
   # Mode-coupling coefficients (https://arxiv.org/pdf/0912.1285).
   @staticmethod
@@ -285,6 +307,7 @@ class Waveform:
     else:
       return np.sqrt((l - m) * (l + m + 1)) / (l * (l + 1))
 
+
   @staticmethod
   def _b(l: int, m: int) -> float:
     """
@@ -302,6 +325,7 @@ class Waveform:
       return 0.5 / l * np.sqrt((l - 2) * (l + 2) * (l + m) * (l + m - 1) \
                         / ((2 * l - 1) * (2 * l + 1)))
 
+
   @staticmethod
   def _c(l: int, m: int) -> float:
     """
@@ -314,6 +338,7 @@ class Waveform:
     Coefficient value.
     """
     return 2.0 * m / (l * (l + 1))
+
 
   @staticmethod
   def _d(l: int, m: int) -> float:
@@ -331,6 +356,7 @@ class Waveform:
     else:
       return 1.0 / l * np.sqrt((l - 2) * (l + 2) * (l - m) * (l + m) \
                         / ((2 * l - 1) * (2 * l + 1)))
+
 
   # Compute dh_lm/du.
   def hdot(self, cutoff: float, lmax: int = 8) -> None:
@@ -359,6 +385,7 @@ class Waveform:
 
     self.strain_dot = out
 
+
   # Compute the momentum flux.
   def momentum_flux(self, lmax: int = 8) -> None:
     """
@@ -386,6 +413,7 @@ class Waveform:
                         + self._d(l+1,m) * np.conj(g(l+1,m)))
 
     self.mom_flux = [Pxy / (8 * np.pi), np.real(Pz) / (16 * np.pi)]
+
 
   # Compute the kick.
   def compute_kick(self, t_merge: float | None = None, insp_min: float = 300.0,

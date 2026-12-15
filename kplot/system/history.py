@@ -85,6 +85,7 @@ class History:
     self.jobname      = jobname
     self.kind         = kind
     self.history_data = None
+    self.prefix       = Path(simpath).resolve().name
 
     # Load the history data.
     self.load_history_data(raw)
@@ -226,5 +227,5 @@ class History:
     
     axes[-1].set_xlabel(xlabel)
     
-    fig.savefig(output_path / f"{self.jobname}_history_{self.kind}.png", dpi=150)
+    fig.savefig(output_path / f"{self.prefix}_history_{self.kind}.png", dpi=150)
     plt.close(fig)
