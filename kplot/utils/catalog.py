@@ -11,6 +11,7 @@ different blocks are matched by their cycle.
 import glob
 import os
 import re
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -119,6 +120,66 @@ def find_segments(simpath: str, batchtools: bool = True) -> list[str]:
   dirs = sorted(d for d in glob.glob(os.path.join(simpath, "output-[0-9]*"))
                 if os.path.isdir(d))
   return dirs or [simpath]
+
+
+def merge_segments(chunks: list[dict], time_key: str = "time", tol: float = 1e-8) -> dict:
+  """
+  Concatenate per-segment data dicts (in segment order) along time; data a
+  later segment overwrites is dropped.
+
+  Parameters:
+  chunks (list[dict]): Data dicts, one per segment.
+  time_key (str): Key of the time array.
+  tol (float): Tolerance of the time comparison.
+
+  Returns:
+  The merged data dict.
+  """
+  kept, cutoff = [], np.inf
+  for chunk in reversed(chunks):
+    t = chunk[time_key]
+    mask = t < cutoff - tol
+    kept.append({k: v[mask] if isinstance(v, np.ndarray) else v for k, v in chunk.items()})
+    if t.size:
+      cutoff = min(cutoff, np.nanmin(t))
+  kept.reverse()
+
+  keys = [k for k in kept[0] if all(k in c for c in kept)]
+  return {k: np.concatenate([c[k] for c in kept]) if isinstance(kept[0][k], np.ndarray)
+          else kept[0][k] for k in keys}
+
+
+def segment_files(simpath: str, name: str, batchtools: bool = True) -> list[str]:
+  """Paths of <simpath>/<name> over all segments ([path] without batchtools)."""
+  files = [os.path.join(s, name) for s in find_segments(simpath, batchtools)]
+  files = [f for f in files if os.path.isfile(f)]
+  if not files:
+    raise FileNotFoundError(f"No {name} found in the segments of {simpath}!")
+  return files
+
+
+def load_file_segments(simpath: str, name: str, read: Callable[[str], dict],
+                  batchtools: bool = True) -> dict | None:
+  """Read <name> in all segments and merge; None if nothing could be loaded."""
+  try:
+    paths = segment_files(simpath, name, batchtools)
+  except FileNotFoundError as e:
+    print(f"   Skipping {name}: {e}")
+    return None 
+
+  chunks = []
+  for path in paths:
+    try:
+      chunk = read(path)
+      if chunk["time"].size:
+        chunks.append(chunk)
+    except (OSError, ValueError, KeyError, IndexError, RuntimeError) as e:
+      print(f"  Warning: could not load {path}: {e}")
+    
+  if not chunks:
+    print(f"  Skipping {name}: no data!")
+    return None
+  return merge_segments(chunks)
 
 
 def dump_dirs(simpath: str, kind: str, batchtools: bool = True) -> list[str]:

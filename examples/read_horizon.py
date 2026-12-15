@@ -8,10 +8,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # Call the HorizonFinder constructor.
-horizon_finder = HorizonFinder('data/horizon/z4c.horizon_summary_0.txt')
+horizon_finder = HorizonFinder('data/horizon', jobname="z4c", batchtools=False)
 
 # Load the horizon data.
-horizon_finder.load_horizon_data()
 horizon_data = horizon_finder.horizon_data
 
 # Plot the horizon data.
@@ -42,11 +41,3 @@ axes[1,1].set_yscale("log")
 fig.suptitle("Spinning-Puncture test")
 fig.tight_layout()
 plt.show()
-
-# Use the built in plot-function.
-horizon_finder.plot_horizon(
-  output_path=None,
-  save=False,
-  xmin=0.0,
-  xmax=7000.0,
-  t_merger=1519.0)

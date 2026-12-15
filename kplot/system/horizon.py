@@ -1,40 +1,89 @@
-"""Utility for handling AthenaK apparent horizon output."""
+"""Utility for handling AthenaK apparent horizon (fastflow) output."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Import necessary standard libaries.
 import re
 import os
+from pathlib import Path
 
 # Import necessary third-party libraries.
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 
+# KPlot utility.
+from kplot.utils.catalog import merge_segments, segment_files, load_file_segments
+from kplot.utils.constants import MSUN_TO_MS
+from kplot.utils.plotting import COLORS, STYLE
+
+
+# =============================================================
+# AthenaK file templates.
+# =============================================================
+# AthenaK file name (CHANGE if code changes convention).
+HORIZON_SUMMARY = "{jobname}.horizon_summary_{index}.txt"
+HORIZON_SHAPE   = "{jobname}.horizon_shape_{index}.txt"
+
+
+# =============================================================
+# HorizonFinder class.
+# =============================================================
 # Define the horizon finder class.
 class HorizonFinder:
   """
   A class to handle output from the AthenaK horizon finder.
   """
 
-  def __init__(self, horizon_path: str | None = None,
-               shape_paths: list[str] | None = None) -> None:
+  def __init__(self, simpath: str,
+               jobname: str, index: int = 0,
+               batchtools: bool = True) -> None:
     """
     Initialize the HorizonFinder with the path to the horizon file.
 
     Parameters:
-    horizon_path (str): The path to the horizon summary file (None: shape only).
-    shape_paths (list[str]): Paths to the <job>.horizon_shape_N.txt files, e.g. of
-                             all output-XXXX segments, for the surface reconstruction.
+    simpath (str): Path to the simulation directory.
+    jobname (str): Name of the job.
+    index   (int): Which CO object to use.
+    batchtools (bool): Whether batchtools segments are present.
     """
-    self.horizon_path = horizon_path
+    self.batchtools   = batchtools
+    self.simpath      = simpath
+    self.jobname      = jobname
+    self.index        = index
     self.horizon_data = None
     self.shape_paths  = []
     self.shape_times  = None
     self._shape_locs  = None
 
-    if horizon_path is not None:
-      self.load_horizon_data()
-    if shape_paths:
-      self.load_shape_index(shape_paths)
+    # Load the data.
+    self.load_horizon_data()
+
+
+  @staticmethod
+  def _read_horizon_file(path: str) -> dict:
+    """
+    Read one horizon summary file into a {column: data} dict.
+
+    Parameters:
+    path (str): Path to the horizon file.
+
+    Returns:
+    dict holding {column: data}.
+    """
+    if not os.path.exists(path):
+      raise FileNotFoundError(f"Horizon file not found at: {path}")
+
+    # Find the headers.
+    with open(path) as f:
+      headers = re.findall(r'\d+:([^\s]+)', f.readline())
+      rows    = [l for l in f if not l.startswith('#') and len(l.split()) >= len(headers)]
+      
+    # Read the data.
+    data = np.loadtxt(rows, usecols=range(len(headers)), ndmin=2)
+    return {name: data[:,i] for i, name in enumerate(headers)}
+
 
   def load_horizon_data(self) -> None:
     """
@@ -43,54 +92,56 @@ class HorizonFinder:
     Returns:
     None.
     """
-    if not os.path.exists(self.horizon_path):
-      raise FileNotFoundError(f"Horizon file not found at: {self.horizon_path}")
+    name  = HORIZON_SUMMARY.format(jobname=self.jobname, index=self.index)
+    self.horizon_data = load_file_segments(self.simpath, name, self._read_horizon_file,
+                                           self.batchtools)
 
-    # Find the headers.
-    with open(self.horizon_path) as f:
-      header_line = f.readline().strip()
-
-    headers = re.findall(r'\d+:([^\s]+)', header_line)
-
-    # Read the data with numpy.
-    data = np.loadtxt(self.horizon_path, comments='#', usecols=range(len(headers)))
-
-    # Create a dictionary.
-    data_dict = {name: data[:, i] for i, name in enumerate(headers)}
-    self.horizon_data = data_dict
-
-  def load_shape_index(self, shape_paths: list[str]) -> None:
+  @staticmethod
+  def _read_shape_index(path: str, i: int) -> dict:
     """
-    Index the horizon shape files: the time and file position of every entry.
+    Time and file position of every entry in shape file number i.
 
     Parameters:
-    shape_paths (list[str]): Paths to the horizon shape files. On equal times
-                             the entry of the earlier path is used.
+    path (str): Path to the shape file.
+    i    (int): Number of the shape file.
+
+    Returns:
+    dict with the time array, the file, and offset.
+    """
+    times, offsets = [], []
+    with open(path, 'rb') as f:
+      pos, t = 0, None
+      for line in f:
+        pos += len(line)
+        if line.startswith(b'#'):
+          t = float(line.split(b'Time =')[1])
+        elif t is not None:
+          times.append(t)
+          offsets.append(pos - len(line))
+          t = None
+    
+    return {"time": np.array(times, dtype=float),
+            "file": np.full(len(times), i, dtype=int),
+            "offset": np.array(offsets, dtype=int)}
+
+
+  def load_shape_index(self) -> None:
+    """
+    Index the horizon shape files: the time and file position of every entry.
 
     Returns:
     None.
     """
-    times, files, offsets = [], [], []
-    for i, path in enumerate(shape_paths):
-      if not os.path.exists(path):
-        raise FileNotFoundError(f"Horizon shape file not found at: {path}")
-      with open(path, 'rb') as f:
-        pos, t = 0, None
-        for line in f:
-          pos += len(line)
-          if line.startswith(b'#'):
-            t = float(line.split(b'Time =')[1])
-          elif t is not None:
-            times.append(t)
-            files.append(i)
-            offsets.append(pos - len(line))
-            t = None
-
-    if not times:
+    name  = HORIZON_SHAPE.format(jobname=self.jobname, index=self.index)
+    paths = segment_files(self.simpath, name, self.batchtools)
+    index = merge_segments([self._read_shape_index(p, i) for i, p in enumerate(paths)])
+    if not index["time"].size:
       raise ValueError("No horizon shape entries found.")
-    self.shape_paths = list(shape_paths)
-    self.shape_times = np.array(times)
-    self._shape_locs = (np.array(files), np.array(offsets))
+
+    self.shape_paths = paths
+    self.shape_times = index["time"]
+    self._shape_locs = (index["file"], index["offset"])
+
 
   def shape_coeffs(self, time: float) -> np.ndarray:
     """
@@ -103,11 +154,12 @@ class HorizonFinder:
     The coefficients.
     """
     if self.shape_times is None:
-      raise ValueError("Horizon shape not loaded. Call load_shape_index() first.")
+      self.load_shape_index()
     i = np.argmin(np.abs(self.shape_times - time))
     with open(self.shape_paths[self._shape_locs[0][i]], 'rb') as f:
       f.seek(self._shape_locs[1][i])
       return np.array(f.readline().split(), dtype=float)
+
 
   def draw_horizon(self, ax: plt.Axes, plane: str, time: float, scale: float = 1.0,
                    center: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> None:
@@ -139,6 +191,7 @@ class HorizonFinder:
     c = np.asarray(center, dtype=float)
     ax.fill(scale * (c[i1] + r * np.cos(psi)), scale * (c[i2] + r * np.sin(psi)), color="black")
 
+
   @staticmethod
   def shape_radius(coeffs: np.ndarray, theta: np.ndarray, phi: np.ndarray) -> np.ndarray:
     """
@@ -164,6 +217,7 @@ class HorizonFinder:
         r += next(a) * Y.real + next(a) * Y.imag
     return r
 
+
   def horizon_radius(self, time: float, theta: np.ndarray, phi: np.ndarray) -> np.ndarray:
     """
     Apparent-horizon radius r(theta, phi) at the shape entry closest to time.
@@ -178,70 +232,57 @@ class HorizonFinder:
     """
     return self.shape_radius(self.shape_coeffs(time), theta, phi)
 
-  def plot_horizon(self, output_path: str | None = None, save: bool = False,
-                   xmin: float | None = None, xmax: float | None = None,
-                   t_merger: float | None = None) -> None:
+
+  @mpl.rc_context(STYLE)
+  def plot_horizon(self, output_path: Path,
+                   merger_time: float | None = None, MBH: float = None,
+                   CHIBH: float = None) -> None:
     """
-    Simple function that plots irreducible mass, spin parameter, and minimum radius.
+    Simple function that plots irreducible mass, spin parameter, minimum radius, and area.
 
     Parameters:
     output_path (str): Path where to store the plot.
-    save (bool): Whether to store the plot or not.
-    xmin (float): Minimum value on x.
-    xmax (float): Maximum value on x.
-    t_merger (float): Time of merger.
+    merger_time (float): Time of merger [Msun].
+    MBH         (float): BH mass in the initial data.
+    CHIBH       (float): BH spin in the initial data.
 
     Returns:
     None.
     """
     if self.horizon_data is None:
-      raise ValueError("Horizon data not loaded. Call load_horizon_data() first.")
+      print(f"  Skipping horizon plot: no data!")
+      return
+    data = self.horizon_data
+    ylabs = [r"$M_\mathrm{irr}$", r"$\chi$", r"$r_\mathrm{min}$", 
+             r"$\log_{10}|\langle\Theta\rangle\,M_\mathrm{irr}|$"]
+    thor = (data["time"] - (merger_time or 0.0)) * MSUN_TO_MS
 
-    # Plot style.
-    mpl.rcParams['lines.linewidth'] = 1.5
-    mpl.rcParams['lines.linestyle'] = 'solid'
-    mpl.rcParams['axes.labelsize']  = 16
-    mpl.rcParams['text.usetex']     = True
-    mpl.rcParams['font.family']     = 'Computer Modern Serif'
-    mpl.rcParams['xtick.labelsize'] = 16
-    mpl.rcParams['ytick.labelsize'] = 16
+    fig, ax = plt.subplots(4, 1, figsize=(6,10), sharex=True, layout="compressed")
+    ax[0].plot(thor, data["mass_irr"],
+                    color=COLORS[0])
+    if MBH is not None:
+      ax[0].axhline(MBH, color="grey", ls="dashed")
+    ax[1].plot(thor, data["chi"],
+                  color=COLORS[1])
+    if CHIBH is not None:
+      ax[1].axhline(CHIBH, color="grey", ls="dashed")
+    ax[2].plot(thor, data["minradius"],
+                    color=COLORS[2])
 
-    # Load the data.
-    hor = self.horizon_data
-    t_lim = (xmin, xmax)
-    colors = ['#F0A860', '#D55E00', '#009E73']
-    labels = [r'$M_{\mathrm{BH,irr}}$', r'$a_{\mathrm{BH}}$', r'$\min{\left(r_{\mathrm{BH}}\right)}$']
+    # Area-weighted mean expansion.
+    theta = data["hmean"] / data["area"] * data["mass_irr"]
+    with np.errstate(divide="ignore"):
+      logth = np.where(theta != 0.0, np.log10(np.abs(theta)), np.nan)
+    ax[3].plot(thor, logth, color=COLORS[3])
+    ax[3].axhline(0.0, color="grey", ls="dashed")
+    ax[3].set_ylim(-9, -2)
 
-    # Plot the data.
-    fig, ax = plt.subplots(3,1,figsize=(8,10), sharex=True, gridspec_kw=dict(hspace=0.08))
+    for a, yl in zip(ax, ylabs):
+      a.set_xlim(np.min(thor), np.max(thor))
+      a.set_ylabel(yl)
 
-    # Irreducible mass.
-    mass = np.sqrt(hor['area'] / (16 * np.pi))
-    ax[0].plot(hor['time'], mass, color=colors[0])
+    xlabel = r"$t$ [ms]" if merger_time is None else r"$t - t_\mathrm{mrg}$ [ms]"
+    ax[3].set_xlabel(xlabel)
 
-    # Spin parameter.
-    spin = hor['S'] / hor['mass']**2
-    ax[1].plot(hor['time'], spin, color=colors[1])
-
-    # Minimum radius.
-    ax[2].plot(hor['time'], hor['minradius'], color=colors[2])
-
-    for i, a in enumerate(ax):
-      if t_merger is not None:
-        a.axvline(t_merger, color='grey', alpha=0.5)
-      a.set_xlim(*t_lim)
-      a.set_ylabel(labels[i])
-
-      if i == 2:
-        a.set_xlabel(r'$t\ [M_{\odot}]$')
-
-    # Annotate.
-    if t_merger is not None:
-      ax[0].annotate('merger', xy=(t_merger, np.nanmax(mass)-0.05), xytext=(-4, -10),
-                     textcoords='offset points', ha='right', va='top', fontsize=11, color='grey')
-
-    fig.subplots_adjust(left=0.115, right=0.965, top=0.96, bottom=0.085, hspace=0.06)
-    if save:
-      plt.savefig(output_path, dpi=150)
-    else:
-      plt.show()
+    plt.savefig(output_path / f"{self.jobname}_horizon_{self.index}_data.png", dpi=150)
+    plt.close(fig)

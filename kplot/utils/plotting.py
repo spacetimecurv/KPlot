@@ -2,10 +2,37 @@
 
 # Built-in libraries.
 from typing import Callable
+import shutil
+
+# Third-party libraries.
+import matplotlib as mpl
 
 # KPlot utility.
 from .constants import MSUN_TO_MS
 
+# Shared colors.
+COLORS = ['#66C2A5', '#D55E00', '#3B82F6', '#F2A69B', '#E76F51',
+          '#A7C7E7', '#00796B', '#009E73', '#E69F00', '#F0A860']
+
+# Check if Latex is missing.
+_HAS_TEX = all(shutil.which(prog) for prog in ("latex", "dvipng"))
+
+# Style shared by all line plots.
+STYLE = {
+  "xtick.labelsize" : 16,
+  "ytick.labelsize" : 16,
+  "axes.labelsize"  : 16,
+  "xtick.direction" : "in",
+  "ytick.direction" : "in",
+  "xtick.top"       : True,
+  "ytick.right"     : True,
+  "text.usetex"     : _HAS_TEX,
+  "font.family"     : "Computer Modern Serif" if _HAS_TEX else "serif",
+  "mathtext.fontset": "cm",
+  "legend.fontsize" : 10.5,
+  "lines.linewidth" : 1.5,
+
+}
 
 def time_axis(t_merger: float = None) -> tuple[Callable, str]:
   """

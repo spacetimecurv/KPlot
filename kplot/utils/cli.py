@@ -2,6 +2,8 @@
 
 # Built-in libraries.
 import argparse
+from collections.abc import Callable, Mapping
+from typing import Any
 
 
 def bool_arg(value: str) -> bool:
@@ -20,6 +22,19 @@ def bool_arg(value: str) -> bool:
   if v in ('0', 'false', 'no', 'off', ''):
     return False
   raise argparse.ArgumentTypeError(f"Expected a bool, got '{value}'!")
+
+
+def get_opt(section: Mapping, key: str, kind: Callable[[str], any] = str,
+            default: Any = None) -> Any:
+  """Value of a config key converted with 'kind'; 'default' if blank or missing."""
+  value = section.get(key)
+  if not value:
+    return default
+  convert = bool_arg if kind is bool else kind
+  try:
+    return convert(value)
+  except (ValueError, argparse.ArgumentTypeError) as e:
+    raise ValueError(f"Invalid value for '{key}' in the config file: {e}") from e
 
 
 def sphere_parser(doc: str, radius: float = None, radii: list = None, plot: bool = False) \

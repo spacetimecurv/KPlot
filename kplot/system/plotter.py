@@ -48,6 +48,7 @@ from athplot.tracker import Tracker
 from kplot.system.units import AthenaK_Units
 from kplot.system.history import History
 from kplot.utils.catalog import scan
+from kplot.system.horizon import HorizonFinder
 
 # ---------------------------------------------------------------------------
 # Global plot style.
@@ -454,17 +455,6 @@ class _CombinedTracker:
     h, v = _tracker_plane_coords(self, plane)
     return h[idx], v[idx]
 
-# Horizon class holding the times/radii.
-class _CombinedHorizon:
-  """Lightweight horizon holding concatenated time/radius arrays from all segments."""
-  def __init__(self, time: np.ndarray, radius: np.ndarray) -> None:
-    """
-    Parameters:
-    time (np.ndarray): Times.
-    radius (np.ndarray): Mean horizon radii.
-    """
-    self.time = time
-    self.radius = radius
 
 # Select the tracker position in 2D based on the specified plane.
 def _tracker_plane_coords(tracker: _CombinedTracker,
@@ -531,47 +521,6 @@ def load_trackers_all(output_dirs: list[str],
     trackers.append(_CombinedTracker(times, xs, ys, zs, label=label or f"CO {k + 1}"))
   return trackers
 
-# Load the apparent horizon times/radii into a CombinedHorizon class.
-def load_horizons_all(output_dirs: list[str],
-                      jobname: str = "bhns") -> list[_CombinedHorizon | None]:
-  """
-  Load and concatenate the apparent-horizon summary files across all segments.
-
-  Parameters:
-  output_dirs (list[str]): Segment directories.
-  jobname (str): AthenaK job name.
-
-  Returns:
-  Both horizons, None where no file is found.
-  """
-  horizons = []
-  for k in (0, 1):
-    times_list, r_list = [], []
-    for d in output_dirs:
-      fpath = os.path.join(d, f"{jobname}.horizon_summary_{k}.txt")
-      if os.path.exists(fpath):
-        try:
-          with open(fpath) as f:
-            headers = re.findall(r"\d+:(\S+)", f.readline())
-          t_col = headers.index("time") if "time" in headers else 1
-          r_col = headers.index("meanradius") if "meanradius" in headers else -1
-          arr = np.loadtxt(fpath, comments="#")
-          if arr.ndim == 1:
-            arr = arr.reshape(1, -1)
-          if arr.size > 0:
-            times_list.append(arr[:, t_col])
-            r_list.append(arr[:, r_col])
-        except Exception as e:
-          print(f"  Warning: could not load {fpath}: {e}")
-
-    if not times_list:
-      horizons.append(None)
-      continue
-
-    times, radii = _dedup_by_time(np.concatenate(times_list),
-                                  np.concatenate(r_list))
-    horizons.append(_CombinedHorizon(times, radii))
-  return horizons
 
 # Overlay the tracker positions.
 def draw_trackers(ax: plt.Axes, trackers: list, time: float, plane: str = "xy",
@@ -647,7 +596,7 @@ def draw_horizons(ax: plt.Axes, horizons: list | None, trackers: list | None, ti
 
   Parameters:
   ax (plt.Axes): Axes to draw on.
-  horizons (list): Horizons from load_horizons_all.
+  horizons (list): List of horizons.
   trackers (list): Trackers from load_trackers_all.
   time (float): Simulation time.
   plane (str): Slice plane.
@@ -663,9 +612,9 @@ def draw_horizons(ax: plt.Axes, horizons: list | None, trackers: list | None, ti
   for horizon, tracker in zip(horizons, trackers):
     if horizon is None or tracker is None:
       continue
-    hi = np.argmin(np.abs(horizon.time - time))
+    hi = np.argmin(np.abs(horizon["time"] - time))
     ti = np.argmin(np.abs(tracker.time - time))
-    radius = horizon.radius[hi] * coord_scale
+    radius = horizon["meanradius"][hi] * coord_scale
     h, v = _tracker_plane_coords(tracker, plane)
     circle = mpatches.Circle((h[ti] * coord_scale, v[ti] * coord_scale), radius,
                              edgecolor=edgecolor, facecolor=facecolor,
@@ -880,37 +829,6 @@ def collect_combined_frames(output_dirs: list[str], file_prefix: str | list[str]
     result.append((global_idx, xy_fpaths, xz_fpaths))
   return result
 
-# Get the combined history of a file.
-def combine_history(output_dirs: list[str], filename: str) -> dict | None:
-  """
-  Load and merge a history file across all segments.
-
-  Parameters:
-  output_dirs (list[str]): Segment directories.
-  filename (str): History file name, e.g. '<job>.mhd.hst'.
-
-  Returns:
-  {column: data} sorted by time, or None if no file is found.
-  """
-  parts = []
-  for d in output_dirs:
-    fpath = os.path.join(d, filename)
-    if os.path.exists(fpath):
-      try:
-        h = History(fpath)
-        h.load_history_data()
-        if len(h.history_data["time"]) > 0:
-          parts.append(h.history_data)
-      except Exception as e:
-        print(f"  Warning: could not load {fpath}: {e}")
-
-  if not parts:
-    return None
-
-  keys = list(parts[0].keys())
-  merged = [np.concatenate([p[k] for p in parts]) for k in keys]
-  _, *cols = _dedup_by_time(merged[keys.index("time")], *merged)
-  return dict(zip(keys, cols))
 
 # Deduplicate frames.
 def _dedup_by_time(all_times: np.ndarray, *arrays: np.ndarray) -> tuple[np.ndarray, ...]:
@@ -965,7 +883,7 @@ def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath:
   print(f"  Saved {fname}")
 
 # Plot a column of a history file.
-def _plot_history_columns(output_dirs: list[str], figpath: str, jobname: str, suffix: str,
+def _plot_history_columns(simpath: str, batchtools: bool, figpath: str, jobname: str, kind: str,
                           columns: list[tuple], time_scale: float = 1.0,
                           time_axis: str = "Msun") -> None:
   """
@@ -983,19 +901,19 @@ def _plot_history_columns(output_dirs: list[str], figpath: str, jobname: str, su
   Returns:
   None.
   """
-  d = combine_history(output_dirs, f"{jobname}.{suffix}")
+  d = History(simpath, jobname, kind, batchtools).history_data
   if d is None:
-    print(f"  Skipping {suffix}: no {jobname}.{suffix} found")
     return
+
   for col, ylabel, name, logy in columns:
     if col not in d:
-      print(f"  Skipping {col}: not in {jobname}.{suffix}")
+      print(f"  Skipping {col}: not in {kind}")
       continue
     _plot_timeseries(d["time"] * time_scale, d[col], ylabel, figpath,
                      f"{jobname}_{name}.png", time_axis=time_axis, logy=logy)
 
 # Plot the baryon mass conservation and hamiltonian constraint.
-def plot_history_all(output_dirs: list[str], figpath: str, jobname: str = "bhns",
+def plot_history_all(simpath: str, batchtools: bool, figpath: str, jobname: str = "bhns",
                      time_scale: float = 1.0, time_axis: str = "Msun") -> None:
   """
   Plot the baryonic mass and Hamiltonian constraint norm across all segments.
@@ -1010,15 +928,15 @@ def plot_history_all(output_dirs: list[str], figpath: str, jobname: str = "bhns"
   Returns:
   None.
   """
-  _plot_history_columns(output_dirs, figpath, jobname, "mhd.hst",
+  _plot_history_columns(simpath, batchtools, figpath, jobname, "mhd",
                         [("mass", r"$M_b$", "history_mass", False)],
                         time_scale=time_scale, time_axis=time_axis)
-  _plot_history_columns(output_dirs, figpath, jobname, "z4c.user.hst",
+  _plot_history_columns(simpath, batchtools, figpath, jobname, "z4c.user",
                         [("H-norm2", r"$||\mathcal{H}||_2$", "history_hnorm2", True)],
                         time_scale=time_scale, time_axis=time_axis)
 
 # Plot the max. density and min. lapse.
-def plot_user_history_all(output_dirs: list[str], figpath: str, jobname: str = "bhns",
+def plot_user_history_all(simpath: str, batchtools: bool, figpath: str, jobname: str = "bhns",
                           time_scale: float = 1.0, time_axis: str = "Msun") -> None:
   """
   Plot the max density and min lapse from <jobname>.user.hst across all segments.
@@ -1033,7 +951,7 @@ def plot_user_history_all(output_dirs: list[str], figpath: str, jobname: str = "
   Returns:
   None.
   """
-  _plot_history_columns(output_dirs, figpath, jobname, "user.hst",
+  _plot_history_columns(simpath, batchtools, figpath, jobname, "user",
                         [("rho-max", r"$\rho_\mathrm{max}$", "user_rho_max", True),
                          ("alpha-min", r"$\alpha_\mathrm{min}$", "user_alpha_min", False)],
                         time_scale=time_scale, time_axis=time_axis)
@@ -1340,7 +1258,7 @@ def _render_zoom_layout(data: BinaryData | GroupData, var_name: str, plot_kwargs
   label (str): Colorbar label.
   plane (str): Slice plane.
   trackers (list): Trackers from load_trackers_all.
-  horizons (list): Horizons from load_horizons_all.
+  horizons (list): List of horizons.
   show_refinement (bool): Overlay the AMR grid.
   show_trackers (bool): Overlay the tracker path/marker.
   show_marker (bool): Draw the tracker marker (the path is kept either way).
@@ -1645,7 +1563,7 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
   show_refinement (bool): Overlay the AMR grid.
   trackers (list): Trackers from load_trackers_all.
   show_horizon (bool): Overlay the apparent horizons.
-  horizons (list): Horizons from load_horizons_all.
+  horizons (list): List of horizons.
   scale_factor (float): Factor applied to the plotted values.
   skip_existing (bool): Skip frames whose PNG already exists.
   derived (tuple): (function, [variable names]) of a derived variable.
@@ -2001,15 +1919,17 @@ class SystemPlotter:
     return self._trackers
 
   @property
-  def horizons(self) -> list[_CombinedHorizon | None]:
+  def horizons(self) -> list[dict | None]:
     """
     Combined apparent-horizon radii across all segments (loaded once).
 
     Returns:
-    Horizons from load_horizons_all.
+    List of horizons.
     """
     if self._horizons is None:
-      self._horizons = load_horizons_all(self.output_dirs, self.jobname)
+      self._horizons = [HorizonFinder(self.simpath, self.jobname, k,
+                                      self.batchtools).horizon_data for k in (0, 1)]
+    
     return self._horizons
 
   def slice_prefixes(self, fields: list[str], plane: str | None = None) -> list[str]:
@@ -2128,7 +2048,7 @@ class SystemPlotter:
     None.
     """
     print("[history] Plotting mass & H-norm2...")
-    plot_history_all(self.output_dirs, self.figpath, self.jobname,
+    plot_history_all(self.simpath, self.batchtools, self.figpath, self.jobname,
                      time_scale=self.time_scale, time_axis=self.time_axis)
 
   def rho_max(self) -> None:
@@ -2139,7 +2059,7 @@ class SystemPlotter:
     None.
     """
     print("[rho_max] Plotting rho_max & alpha_min...")
-    plot_user_history_all(self.output_dirs, self.figpath, self.jobname,
+    plot_user_history_all(self.simpath, self.batchtools, self.figpath, self.jobname,
                           time_scale=self.time_scale, time_axis=self.time_axis)
 
   def trackers_plot(self) -> None:

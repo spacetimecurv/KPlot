@@ -1,30 +1,94 @@
 """Utility for reading .hst AthenaK output."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Import necessary standard libaries.
 import re
 import os
 import warnings
+from collections.abc import Callable
+from pathlib import Path
 
 # Import third-party libraries.
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 
+# KPlot utility.
+from kplot.utils.catalog import load_file_segments
+from kplot.utils.constants import MSUN_TO_MS
+from kplot.utils.plotting import COLORS, STYLE
+
+
+# =============================================================
+# Helpers.
+# =============================================================
+def column(name: str) -> Callable[[dict], np.ndarray]:
+  """A history column as is."""
+  return lambda data: data[name]
+
+
+def rel_change(name: str) -> Callable[[dict], np.ndarray]:
+  """Relative change |q(t) / q(0) - 1| of a history column."""
+  return lambda data: np.abs(data[name] / data[name][0] - 1.0)
+
+
+# =============================================================
+# AthenaK file templates.
+# =============================================================
+# AthenaK file name (CHANGE if code changes convention).
+HISTORY_FILE = "{jobname}.{kind}.hst"
+HST_PLOT_MAP = {
+  "user": [
+    (r"$\rho_\mathrm{max}$", column("rho-max"), True),
+    (r"$\alpha_\mathrm{min}$", column("alpha-min"), False),
+  ],
+  "mhd" : [
+    (r"$|\Delta M_b / M_b|$", rel_change("mass"), True),
+    (r"$|\Delta (DY_e) / (DY_e)|$", rel_change("scal-0"), True),
+  ],
+  "z4c.user": [
+    (r"$||\mathcal{C}||_2$", column("C-norm2"), True),
+    (r"$||\mathcal{H}||_2$", column("H-norm2"), True),
+    (r"$||\mathcal{M}||_2$", column("M-norm2"), True),
+    (r"$||\Theta||_2$", column("Theta-norm"), True),
+  ]
+}
+
+
+# =============================================================
+# History class.
+# =============================================================
 # Define the History class.
 class History:
   """
   A class to handle history output data from AthenaK.
   """
 
-  def __init__(self, history_path: str) -> None:
+  def __init__(self, simpath: str, jobname: str, 
+               kind: str, batchtools: bool = True,
+               raw: bool = False) -> None:
     """
     Initialize the History class with path to the history output file.
 
     Parameters:
-    history_path (str): Path to the history output file.
+    simpath     (str): Path to the simulation directory.
+    jobname     (str): Name of the job.
+    kind        (str): Which history file to load.
+    batchtools (bool): Whether batchtools segments are present.
+    raw        (bool): If True, do not prune file to remove stale data from
+                       previous runs.
     """
-    self.history_path = history_path
+    self.batchtools   = batchtools
+    self.simpath      = simpath
+    self.jobname      = jobname
+    self.kind         = kind
     self.history_data = None
+
+    # Load the history data.
+    self.load_history_data(raw)
+
 
   def load_history_data(self, raw: bool = False) -> None:
     """
@@ -38,11 +102,28 @@ class History:
     Returns:
     None.
     """
-    if not os.path.exists(self.history_path):
-      raise FileNotFoundError(f"History file not found at: {self.history_path}")
+    name  = HISTORY_FILE.format(jobname=self.jobname, kind=self.kind)
+    self.history_data = load_file_segments(self.simpath, name, lambda p: self._read_history_file(p, raw),
+                                           self.batchtools)
+    
+  @staticmethod
+  def _read_history_file(path: str, raw: bool = False) -> dict:
+    """
+    Read one history file into a {column: data} dict.
+
+    Parameters:
+    path (str): Path to the history file.
+    raw (bool): If True, do not prune file to remove stale data from
+                previous runs.
+
+    Returns:
+    dict holding {column: data}.
+    """
+    if not os.path.exists(path):
+      raise FileNotFoundError(f"History file not found at: {path}")
 
     # Read data from the specified path.
-    with open(self.history_path, 'r') as data_file:
+    with open(path, 'r') as data_file:
       # Find headers.
       header_found = False
       multiple_headers = False
@@ -75,7 +156,10 @@ class History:
 
       # Read data
       for line in data_file:
-        for name, val in zip(data_names, line.split()):
+        vals = line.split()
+        if len(vals) < len(data_names):
+          continue
+        for name, val in zip(data_names, vals):
           data[name].append(float(val))
 
     # Finalize data
@@ -95,64 +179,52 @@ class History:
             branches_removed = False
             break
 
-    self.history_data = data
+    return data
 
-  def plot_history(self, variable: str | None = None, output_path: str | None = None,
-                   save: bool = False, xmin: float | None = None, xmax: float | None = None,
-                   ymin: float | None = None, ymax: float | None = None,
-                   logx: bool = False, logy: bool = False, xlabel: str = "",
-                   ylabel: str = "", color: str = "red") -> None:
+  @mpl.rc_context(STYLE)
+  def plot_history(self, output_path: Path, merger_time: float | None = None) -> None:
     """
-    Simple function that plots a history variable.
+    Plot all panels of HST_PLOT_MAP for this history file.
 
     Parameters:
-    variable (str): One of the keys of the history dict.
     output_path (str): Path where to store the plot.
-    save (bool): Whether to store the plot or not.
-    xmin (float): Minimum value on x.
-    xmax (float): Maximum value on x.
-    ymin (float): Minimum value on y.
-    ymax (float): Maximum value on y.
-    logx (bool): Whether to plot x-axis in log-scale.
-    logy (bool): Whether to plot y-axis in log-scale.
-    xlabel (str): Label for the x-axis.
-    ylabel (str): Label for the y-axis.
-    color (str): Color of the plot.
+    merger_time (float): Time of merger [Msun].
 
     Returns:
     None.
     """
-    # Check if variable exists.
-    if variable not in self.history_data.keys():
-      raise ValueError("Specified variable does not exist in the history data.\n" \
-                       "First load the data or check the headers.")
-
-    # Plotting canvas.
+    if self.history_data is None:
+      print(f"  Skipping {self.kind} history plot: no data!")
+      return
     data = self.history_data
-    fig, ax = plt.subplots(1,1,figsize=(8,4))
-    ax.plot(data["time"], data[variable], color=color, linestyle="solid")
-    if xmin != None and xmax != None:
-      ax.set_xmin([xmin,xmax])
-    else:
-      ax.set_xlim([np.min(data["time"]),np.max(data["time"])])
 
-    if ymin != None and ymax != None:
-      ax.set_ymin([ymin,ymax])
-    else:
-      pass
+    # Evaluate panels.
+    panels = []
+    for ylabel, func, logy in HST_PLOT_MAP.get(self.kind, []):
+      try:
+        panels.append((ylabel, func(data), logy))
+      except KeyError as e:
+        print(f"  Skipping panel {ylabel}: no column {e} in the {self.kind} history!")
+    if not panels:
+      print(f"  Skipping {self.kind} history plot: nothing to plot!")
+      return
 
-    if logx:
-      ax.set_xscale("log")
+    t = (data["time"] - (merger_time or 0.0)) * MSUN_TO_MS
+    xlabel = r"$t$ [ms]" if merger_time is None else r"$t - t_\mathrm{mrg}$ [ms]"
 
-    if logy:
-      ax.set_yscale("log")
-
-    ax.set_xlabel(xlabel, fontsize=14)
-    ax.set_ylabel(ylabel, fontsize=14)
-
-    fig.tight_layout()
-
-    if save:
-      plt.savefig(output_path, dpi=200)
-    else:
-      plt.show()
+    nrows = len(panels)
+    fig, axes = plt.subplots(nrows, 1, figsize=(6, 2.5 * nrows), sharex=True, layout="compressed",
+                             squeeze=False)
+    axes = axes[:, 0]
+    for i, (ax, (ylabel, values, logy)) in enumerate(zip(axes, panels)):
+      if logy:
+        values = np.where(values > 0, values, np.nan)
+        ax.set_yscale("log")
+      ax.plot(t, values, color=COLORS[i])
+      ax.set_xlim(t[0], t[-1])
+      ax.set_ylabel(ylabel)
+    
+    axes[-1].set_xlabel(xlabel)
+    
+    fig.savefig(output_path / f"{self.jobname}_history_{self.kind}.png", dpi=150)
+    plt.close(fig)

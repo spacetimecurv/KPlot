@@ -619,8 +619,7 @@ def plot_noether_slice(simpath: str, eos_table: str, output_dir: str,
   snaps = find(scan(dump_dirs(simpath, 'bin'), 'bin', jobname), FIELDS)
   tracker = np.concatenate([np.loadtxt(f, comments='#', ndmin=2) for f in
                             glob(os.path.join(simpath, 'output-*', f'{jobname}.co_0.txt'))])
-  horizon = HorizonFinder(shape_paths=sorted(glob(os.path.join(
-      simpath, 'output-*', f'{jobname}.horizon_shape_0.txt'))))
+  horizon = HorizonFinder(simpath, jobname)
 
   # Time, BH center and horizon shape of each snapshot.
   tasks = []

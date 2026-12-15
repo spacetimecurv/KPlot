@@ -18,9 +18,10 @@ from scipy.integrate import cumulative_trapezoid
 
 # KPlot utility.
 from kplot.system.units import CGS, GEOMETRIC_SOLAR
-from kplot.system.horizon import HorizonFinder
+from kplot.system.horizon import HORIZON_SUMMARY, HorizonFinder
+from kplot.system.history import HISTORY_FILE
 from kplot.system.tracker import Tracker
-from kplot.utils.catalog import find_segments
+from kplot.utils.catalog import find_segments, merge_segments
 import kplot.utils.bin3d as bc
 
 # Animation keys.
@@ -126,33 +127,6 @@ def load_slice(path: str | Path, plane: str, len_conv: float) -> tuple[float, li
     blocks.append((ext, lvl[b], vals))
   return d["time"], blocks, d["var_names"]
 
-# Batchtools segment handling.
-def merge_segments(chunks: list[dict], time_key: str = "time", tol: float = 1e-8) -> dict:
-  """
-  Concatenate per-segment data dicts (in segment order) along time; data a
-  later segment overwrites is dropped.
-
-  Parameters:
-  chunks (list[dict]): Data dicts, one per segment.
-  time_key (str): Key of the time array.
-  tol (float): Tolerance of the time comparison.
-
-  Returns:
-  The merged data dict.
-  """
-  kept, cutoff = [], np.inf
-  for chunk in reversed(chunks):
-    t = chunk[time_key]
-    mask = t < cutoff - tol
-    kept.append({k: v[mask] if isinstance(v, np.ndarray) else v for k, v in chunk.items()})
-    if t.size:
-      cutoff = min(cutoff, np.nanmin(t))
-  kept.reverse()
-
-  keys = [k for k in kept[0] if all(k in c for c in kept)]
-  return {k: np.concatenate([c[k] for c in kept]) if isinstance(kept[0][k], np.ndarray)
-          else kept[0][k] for k in keys}
-
 # Define the RHINE class.
 class RHINE:
   """
@@ -227,7 +201,7 @@ class RHINE:
     Returns:
     Dictionary holding the hst data.
     """
-    paths = self.segment_files(f"{self.jobname}.user.hst", self.hst_path)
+    paths = self.segment_files(HISTORY_FILE.format(jobname=self.jobname, kind="user"), self.hst_path)
     if not paths:
       raise FileNotFoundError(f"No {self.jobname}.user.hst found under {self.simpath}!")
 
@@ -267,8 +241,8 @@ class RHINE:
     Returns:
     Dictionary holding the horizon data, or None if no file exists.
     """
-    paths = self.segment_files(f"{self.jobname}.horizon_summary_{index}.txt", horizon_path)
-    chunks = [HorizonFinder(horizon_path=str(p)).horizon_data for p in paths]
+    paths = self.segment_files(HORIZON_SUMMARY.format(jobname=self.jobname, index=index), horizon_path)
+    chunks = [HorizonFinder._read_horizon_file(str(p)) for p in paths]
     chunks = [c for c in chunks if c["time"].size]
 
     return merge_segments(chunks) if chunks else None

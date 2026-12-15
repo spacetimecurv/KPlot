@@ -8,10 +8,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # Call the History constructor.
-history = History("data/history/bhns.mhd.hst")
+history = History("data/history", jobname="bhns", kind="mhd", batchtools=False)
 
 # Load the history data.
-history.load_history_data()
 data = history.history_data
 print(data.keys())
 
