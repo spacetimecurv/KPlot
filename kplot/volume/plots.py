@@ -2,7 +2,7 @@
 Lightweight plotter for kplot.volume.disk output.
 
 Reads the per-snapshot histogram and profile CSVs written by disk.analyze()
-and renders one frame per snapshot for each, so scripts/system/make_movies.sh
+and renders one frame per snapshot for each, so utils/movie.py
 can turn them into an evolution movie.
 
     outdir/histograms/disk_histograms_<snap>.csv -> figdir/histograms/disk_histograms_<snap>.png

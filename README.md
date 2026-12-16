@@ -67,7 +67,7 @@ kplot/              the installed Python package
                       cells.py, disk.py, spectra.py, slice3D.py, plots.py
   utils/            helpers shared by all of the above (see below)
 scripts/            ready-to-edit shell drivers, one folder per workflow
-  system/           plot_system.sh, make_movies.sh                  -> kplot.system
+  system/           plot_system.sh                                  -> kplot.system
   sphere/           run_analysis.sh, run_butterfly.sh, run_mad.sh,
                     run_penrose.sh, run_comparison.sh, config.ini   -> kplot.sphere
   volume/           run_analysis.sh, config.ini                     -> kplot.volume
@@ -100,7 +100,7 @@ script only holds its own physics:
 - ```eos.py``` - PyCompOSE HDF5 EOS tables
 - ```quadrature.py``` - surface integration weights
 - ```parallel.py``` - the process pool used for the per-snapshot loops
-- ```cli.py```, ```plotting.py```, ```constants.py``` - shared command-line options,
+- ```cli.py```, ```plotting.py```, ```movie.py```, ```constants.py``` - shared command-line options,
   plotting helpers and unit conversions
 
 ### Full-run simulation visualization
@@ -113,7 +113,7 @@ Physical quantities are converted through ```kplot.system.units```
 and the time axis/title units can be ```Msun``` (default) or ```ms```
 (```time_units```). Each frame series is written to its own
 ```<figpath>/<diagnostic>_<plane>/``` subfolder (e.g. ```Figs/temperature_xy/```),
-and ```scripts/system/make_movies.sh``` builds one movie per folder into
+and ```utils/movie.py``` builds one movie per folder into
 ```<figpath>/all_movies/```.
 
 For runs that cover large distances (e.g. scattering), ```zoom_domain``` (```--zoom-domain```,
@@ -265,7 +265,7 @@ so the analyses do not depend on the grid:
 - ```kplot.volume.plots``` - one histogram/profile frame per snapshot (```Ye```,
   entropy, temperature histograms; ```Sigma```, ```rho```, ```Ye```, ```T```,
   ```H/R```, ```Omega``` radial profiles), with fixed, log-scaled axes so
-  ```make_movies.sh``` can turn them into an evolution movie
+  ```utils/movie.py``` can turn them into an evolution movie
 
 The driver lives in [```scripts/volume/```](scripts/volume/):
 ```bash
@@ -281,5 +281,5 @@ scalars/disk_scalars_<snap>.json               disk mass, angular momentum, MRI 
 profiles/disk_profiles_<snap>.csv              radial profiles (Sigma, rho, Ye, T, H/R, Omega, ...)
 histograms/disk_histograms_<snap>.csv          Ye/entropy/temperature histograms
 frames/{histograms,profiles,scalars}/*.png     one frame per snapshot
-frames/all_movies/*.mp4                        stitched by scripts/system/make_movies.sh
+frames/all_movies/*.mp4                        stitched by utils/movie.py
 ```

@@ -46,7 +46,6 @@ from athplot.tracker import Tracker
 
 # Import AthenaK unit conversions / render parameters.
 from kplot.system.units import AthenaK_Units
-from kplot.system.history import History
 from kplot.utils.catalog import scan
 from kplot.system.horizon import HorizonFinder
 
@@ -233,6 +232,26 @@ def time_units_scale(time_units: str) -> tuple[float, str, str]:
     return MSUN_TO_MS, r"\mathrm{ms}", "ms"
   return 1.0, r"\mathrm{M}_\odot", "Msun"
 
+
+def time_title(time: float, time_scale: float, time_tex: str,
+               t_merger: float | None = None) -> str:
+  """
+  Title of a frame.
+
+  Parameters:
+  time (float): Current time.
+  time_scale (float): Time scale based on units.
+  time_tex (str): Tex formatting string for time label.
+  t_merger (float): Merger time.
+
+  Returns:
+  Time label string.
+  """
+  if t_merger is None:
+    return rf"$t = {time * time_scale:.2f}~{time_tex}$"
+  return rf"$t - t_\mathrm{{mrg}} = {(time - t_merger) * time_scale:.2f}~{time_tex}$"
+
+
 # Ranges for the plotting variables in code units (DEFAULTS).
 _CODE_VMIN = {
   'dens':        6e8 / au.CODE2CGS_DENS,   # ~ 9.7e-10
@@ -335,7 +354,6 @@ _NU_ENERGY_SECTIONS = [
 
 # All valid section names, in execution order.
 SECTIONS = [
-  "history", "rho_max", "trackers", "run_speed",
   "density", "temperature", "s00",
   "rad_E", "rad_N", "rad_N2", "rad_abs", "rad_abs0",
   "rad_eta0", "rad_eta1", "alpha",
@@ -855,7 +873,8 @@ def _dedup_by_time(all_times: np.ndarray, *arrays: np.ndarray) -> tuple[np.ndarr
 # ---------------------------------------------------------------------------
 # Plot the baryon mass conservation and hamiltonian constraint.
 def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath: str,
-                     fname: str, time_axis: str = "Msun", logy: bool = False) -> None:
+                     fname: str, time_axis: str = "Msun", logy: bool = False,
+                     t_merger: float | None = None) -> None:
   """
   Plot and save one time series.
 
@@ -867,13 +886,15 @@ def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath:
   fname (str): Output file name.
   time_axis (str): Displayed time unit.
   logy (bool): Log-scale y-axis.
+  t_merger (float): Merger time.
 
   Returns:
   None.
   """
   fig, ax = plt.subplots(figsize=FIGSIZE, constrained_layout=True)
   ax.plot(time, values)
-  ax.set_xlabel(f"t ({time_axis})")
+  ax.set_xlabel(f"t ({time_axis})" if t_merger is None
+                else rf"$t - t_\mathrm{{mrg}}$ ({time_axis})")
   ax.set_ylabel(ylabel)
   ax.set_xlim(np.min(time), np.max(time))
   if logy:
@@ -882,214 +903,6 @@ def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath:
   plt.close(fig)
   print(f"  Saved {fname}")
 
-# Plot a column of a history file.
-def _plot_history_columns(simpath: str, batchtools: bool, figpath: str, jobname: str, kind: str,
-                          columns: list[tuple], time_scale: float = 1.0,
-                          time_axis: str = "Msun") -> None:
-  """
-  Plot columns of a history file, one figure each.
-
-  Parameters:
-  output_dirs (list[str]): Segment directories.
-  figpath (str): Output directory.
-  jobname (str): AthenaK job name.
-  suffix (str): History file suffix, e.g. 'mhd.hst'.
-  columns (list[tuple]): (column, ylabel, name, logy) per figure.
-  time_scale (float): Factor converting the time to the displayed units.
-  time_axis (str): Displayed time unit.
-
-  Returns:
-  None.
-  """
-  d = History(simpath, jobname, kind, batchtools).history_data
-  if d is None:
-    return
-
-  for col, ylabel, name, logy in columns:
-    if col not in d:
-      print(f"  Skipping {col}: not in {kind}")
-      continue
-    _plot_timeseries(d["time"] * time_scale, d[col], ylabel, figpath,
-                     f"{jobname}_{name}.png", time_axis=time_axis, logy=logy)
-
-# Plot the baryon mass conservation and hamiltonian constraint.
-def plot_history_all(simpath: str, batchtools: bool, figpath: str, jobname: str = "bhns",
-                     time_scale: float = 1.0, time_axis: str = "Msun") -> None:
-  """
-  Plot the baryonic mass and Hamiltonian constraint norm across all segments.
-
-  Parameters:
-  output_dirs (list[str]): Segment directories.
-  figpath (str): Output directory.
-  jobname (str): AthenaK job name.
-  time_scale (float): Factor converting the time to the displayed units.
-  time_axis (str): Displayed time unit.
-
-  Returns:
-  None.
-  """
-  _plot_history_columns(simpath, batchtools, figpath, jobname, "mhd",
-                        [("mass", r"$M_b$", "history_mass", False)],
-                        time_scale=time_scale, time_axis=time_axis)
-  _plot_history_columns(simpath, batchtools, figpath, jobname, "z4c.user",
-                        [("H-norm2", r"$||\mathcal{H}||_2$", "history_hnorm2", True)],
-                        time_scale=time_scale, time_axis=time_axis)
-
-# Plot the max. density and min. lapse.
-def plot_user_history_all(simpath: str, batchtools: bool, figpath: str, jobname: str = "bhns",
-                          time_scale: float = 1.0, time_axis: str = "Msun") -> None:
-  """
-  Plot the max density and min lapse from <jobname>.user.hst across all segments.
-
-  Parameters:
-  output_dirs (list[str]): Segment directories.
-  figpath (str): Output directory.
-  jobname (str): AthenaK job name.
-  time_scale (float): Factor converting the time to the displayed units.
-  time_axis (str): Displayed time unit.
-
-  Returns:
-  None.
-  """
-  _plot_history_columns(simpath, batchtools, figpath, jobname, "user",
-                        [("rho-max", r"$\rho_\mathrm{max}$", "user_rho_max", True),
-                         ("alpha-min", r"$\alpha_\mathrm{min}$", "user_alpha_min", False)],
-                        time_scale=time_scale, time_axis=time_axis)
-
-# Plot the CO trajectories.
-def plot_tracker_trajectories_all(output_dirs: list[str], figpath: str, jobname: str = "bhns",
-                                  coord_scale: float = 1.0,
-                                  coord_label: str = r"\mathrm{M}_\odot") -> None:
-  """
-  Plot compact-object trajectories (raw + smoothed) from tracker data.
-
-  Parameters:
-  output_dirs (list[str]): Segment directories.
-  figpath (str): Output directory.
-  jobname (str): AthenaK job name.
-  coord_scale (float): Factor converting code lengths to the axis units.
-  coord_label (str): LaTeX label of the axis units.
-
-  Returns:
-  None.
-  """
-  trackers = load_trackers_all(output_dirs, jobname)
-  if all(t is None for t in trackers):
-    print("  No tracker files found, skipping trajectory plot")
-    return
-
-  colors  = ["tab:red",  "tab:blue"]
-  colors2 = ["salmon",   "skyblue"]
-  labels  = ["CO 1", "CO 2"]
-
-  fig, ax = plt.subplots(figsize=FIGSIZE, constrained_layout=True)
-  for tracker, color, color2, label in zip(trackers, colors, colors2, labels):
-    if tracker is None:
-      continue
-    ax.plot(tracker.x * coord_scale, tracker.y * coord_scale,
-            ".", color=color2, ms=1, label=f"{label} raw")
-    try:
-      xs, ys = tracker.smooth_walk()
-      ax.plot(xs * coord_scale, ys * coord_scale,
-              "-", color=color, lw=1, label=f"{label} smoothed")
-    except Exception:
-      pass
-
-  ax.set_xlabel(rf"$x~[{coord_label}]$")
-  ax.set_ylabel(rf"$y~[{coord_label}]$")
-  ax.set_aspect("equal")
-  ax.legend()
-  fig.savefig(os.path.join(figpath, f"{jobname}_tracker_trajectories.png"), dpi=150)
-  plt.close(fig)
-  print(f"  Saved {jobname}_tracker_trajectories.png")
-
-# Parse the run speed from the log file.
-def _parse_run_speed_log(logfile: str) -> tuple[np.ndarray | None, np.ndarray | None]:
-  """
-  Parse one AthenaK log file. Elapsed time in each log resets to 0 at the
-  start of that segment, so each log is processed independently.
-
-  Parameters:
-  logfile (str): Path to the log file.
-
-  Returns:
-  (simulation time, cycles per wall-second), or (None, None).
-  """
-  if not os.path.exists(logfile):
-    return None, None
-
-  pattern = re.compile(
-    r"elapsed=([0-9.eE+-]+)\s+cycle=([0-9]+)\s+time=([0-9.eE+-]+)"
-  )
-  elapsed, cycle, sim_time = [], [], []
-  with open(logfile) as f:
-    for line in f:
-      m = pattern.search(line)
-      if m:
-        elapsed.append(float(m.group(1)))
-        cycle.append(int(m.group(2)))
-        sim_time.append(float(m.group(3)))
-
-  if len(elapsed) < 2:
-    return None, None
-
-  speed, sim_time_mid = [], []
-  for i in range(1, len(elapsed)):
-    dt_wall = elapsed[i] - elapsed[i - 1]
-    dcycle  = cycle[i] - cycle[i - 1]
-    if dt_wall > 0:
-      speed.append(dcycle / dt_wall)
-      sim_time_mid.append(0.5 * (sim_time[i] + sim_time[i - 1]))
-
-  if not speed:
-    return None, None
-  return np.array(sim_time_mid), np.array(speed)
-
-# Plot the run speed with the log parser.
-def plot_run_speed_all(output_dirs: list[str], figpath: str, jobname: str = "bhns",
-                       time_scale: float = 1.0, time_axis: str = "Msun") -> None:
-  """
-  Plot cycles/second vs simulation time, stitched across all segments.
-
-  Parameters:
-  output_dirs (list[str]): Segment directories.
-  figpath (str): Output directory.
-  jobname (str): AthenaK job name.
-  time_scale (float): Factor converting the time to the displayed units.
-  time_axis (str): Displayed time unit.
-
-  Returns:
-  None.
-  """
-  all_times, all_speeds = [], []
-  for d in output_dirs:
-    log_files = sorted(glob.glob(os.path.join(d, "*.out")))
-    if not log_files:
-      print(f"  Warning: no *.out files found in {d}")
-      continue
-    for log_file in log_files:
-      t, s = _parse_run_speed_log(log_file)
-      if t is not None:
-        all_times.append(t)
-        all_speeds.append(s)
-
-  if not all_times:
-    print("  No log data found for run speed")
-    return
-
-  sim_time = np.concatenate(all_times)
-  speed    = np.concatenate(all_speeds)
-  sort_idx = np.argsort(sim_time)
-  sim_time = sim_time[sort_idx]
-  speed    = speed[sort_idx]
-
-  fig, ax = plt.subplots(figsize=FIGSIZE, constrained_layout=True)
-  ax.plot(sim_time * time_scale, speed)
-  ax.set_xlabel(f"Simulation time ({time_axis})")
-  ax.set_ylabel("Cycles / wall-second")
-  fig.savefig(os.path.join(figpath, f"{jobname}_run_speed.png"), dpi=150)
-  plt.close(fig)
-  print(f"  Saved {jobname}_run_speed.png")
 
 # ---------------------------------------------------------------------------
 # Per-frame slice renderers.
@@ -1243,7 +1056,7 @@ def _render_zoom_layout(data: BinaryData | GroupData, var_name: str, plot_kwargs
                         path_length: float | None, path_fade: bool,
                         contour_levels: tuple | None, dens_fpath: str | None,
                         coord_scale: float, coord_label: str, time_scale: float,
-                        time_tex: str) -> plt.Figure:
+                        time_tex: str, t_merger: float | None = None) -> plt.Figure:
   """
   Build a frame with a square overview of the slice and, above it, two square
   zoomed-in panels that each follow one compact object via its tracker.
@@ -1272,6 +1085,7 @@ def _render_zoom_layout(data: BinaryData | GroupData, var_name: str, plot_kwargs
   coord_label (str): LaTeX label of the axis units.
   time_scale (float): Factor converting the time to the displayed units.
   time_tex (str): LaTeX label of the time unit.
+  t_merger (float): Merger time.
 
   Returns:
   The figure.
@@ -1355,7 +1169,7 @@ def _render_zoom_layout(data: BinaryData | GroupData, var_name: str, plot_kwargs
   cax = fig.add_axes([(left + S + 0.15) / W, bottom / H, 0.18 / W, (S + gap_v + Z) / H])
   cb = fig.colorbar(pcm, cax=cax)
   cb.set_label(label or var_name)
-  fig.suptitle(rf"$t = {time * time_scale:.2f}~{time_tex}$",
+  fig.suptitle(time_title(time, time_scale, time_tex, t_merger),
                y=(H - 0.15) / H, fontsize="x-large")
   return fig
 
@@ -1403,6 +1217,7 @@ def _render_frame_worker_all(kw: dict) -> None:
   dens_xz_fpath   = kw.get('dens_xz_fpath', None)
   zoom_domain     = kw.get('zoom_domain', None)
   show_marker     = kw.get('show_marker', True)
+  t_merger        = kw.get('t_merger', None)
   hlab, vlab      = plane_axis_labels(plane)
 
   # Contour regions in code units, before the limits are rescaled.
@@ -1443,7 +1258,7 @@ def _render_frame_worker_all(kw: dict) -> None:
       data_xy, var_name, plot_kwargs, kw['xlim'], kw['ylim'], zoom_domain, label, plane,
       trackers, horizons, show_refinement, show_trackers and trackers is not None,
       show_marker, show_horizon, show_path, path_length, path_fade, contour_levels,
-      dens_xy_fpath, coord_scale, coord_label, time_scale, time_tex)
+      dens_xy_fpath, coord_scale, coord_label, time_scale, time_tex, t_merger)
   elif data_xz is not None:
     fig = plt.figure(figsize=(4.5, 6))
     gs = fig.add_gridspec(2, 1, height_ratios=[1, 2], hspace=0.03, right=0.83)
@@ -1482,7 +1297,7 @@ def _render_frame_worker_all(kw: dict) -> None:
     ax_xy.set_xlabel(rf"$x,\,{top_h}~[{coord_label}]$" if top_h != "x"
                     else rf"$x~[{coord_label}]$")
     ax_xy.set_ylabel(rf"$y~[{coord_label}]$")
-    ax_xz.set_title(rf"$t = {base_xy.time * time_scale:.2f}~{time_tex}$")
+    ax_xz.set_title(time_title(base_xy.time, time_scale, time_tex, t_merger))
     ax_xy.yaxis.set_major_locator(mpl.ticker.MaxNLocator(prune='upper'))
     fig.align_ylabels([ax_xz, ax_xy])
     p_top = ax_xz.get_position(); p_bot = ax_xy.get_position()
@@ -1513,12 +1328,24 @@ def _render_frame_worker_all(kw: dict) -> None:
       draw_density_contours(ax, dens_xy_fpath, contour_levels, ext_xy, coord_scale)
     ax.set_xlabel(rf"${hlab}~[{coord_label}]$")
     ax.set_ylabel(rf"${vlab}~[{coord_label}]$")
-    ax.set_title(rf"$t = {base_xy.time * time_scale:.2f}~{time_tex}$")
+    ax.set_title(time_title(base_xy.time, time_scale, time_tex, t_merger))
     fig.tight_layout()
 
-  fig.savefig(os.path.join(figpath, f"{out_prefix}_{global_idx:05d}.png"), dpi=200,
-              bbox_inches='tight')
+  out = os.path.join(figpath, f"{out_prefix}_{global_idx:05d}.png")
+  fig.savefig(out + ".tmp", format="png", dpi=200, bbox_inches='tight')
+  os.replace(out + ".tmp", out)
   plt.close(fig)
+
+# Broken frame should not stop others.
+def _render_frame_safe(kw: dict) -> bool:
+  """Render one frame; False (with warning) if it fails."""
+  try:
+    _render_frame_worker_all(kw)
+    return True
+  except Exception as e:
+    plt.close("all")
+    print(f"  Warning: skipping frame {kw['global_idx']} ({kw['xy_fpaths'][0]}): {e}")
+    return False
 
 # Render all the frames by setting the worker args.
 def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | list[str],
@@ -1540,7 +1367,7 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
                       dens_comp_prefix: str | None = None,
                       show_path: bool = False, path_length: float | None = None,
                       path_fade: bool = True, show_marker: bool = True,
-                      zoom_domain: tuple | None = None) -> None:
+                      zoom_domain: tuple | None = None, t_merger: float | None = None) -> None:
   """
   Render one PNG per frame across all segments, in parallel.
 
@@ -1588,6 +1415,7 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
   zoom_domain (tuple): Zoom-panel limits in code units relative to each tracker; when
                        set, the frame is a square overview with one zoomed-in panel
                        per object above it (replaces the companion panel).
+  t_merger (float): Merger time.
 
   Returns:
   None.
@@ -1659,15 +1487,15 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
          dens_xy_fpath=dens_fpaths.get(global_idx, (None, None))[0],
          dens_xz_fpath=dens_fpaths.get(global_idx, (None, None))[1],
          show_path=show_path, path_length=path_length, path_fade=path_fade,
-         show_marker=show_marker, zoom_domain=zoom_domain)
+         show_marker=show_marker, zoom_domain=zoom_domain, t_merger=t_merger)
     for global_idx, xy_fpaths, xz_fpaths in frames
   ]
 
   n_workers = min(multiprocessing.cpu_count(), len(worker_args))
   with multiprocessing.Pool(n_workers, initializer=configure_matplotlib) as pool:
-    pool.map(_render_frame_worker_all, worker_args)
+    n_ok = sum(pool.map(_render_frame_safe, worker_args))
 
-  print(f"  Rendered {len(frames)} frames for '{var_name}'")
+  print(f"  Rendered {n_ok} of {len(frames)} frames for '{var_name}'")
 
 # ---------------------------------------------------------------------------
 # Derived average neutrino energy (E:s / N:s)
@@ -1751,7 +1579,7 @@ def _compute_s00_avg_worker_fpath(fpath: str) -> tuple[float, float] | None:
 # Plot the 1D time series of avg. Ye against time.
 def plot_s00_timeseries_all(output_dirs: list[str], figpath: str, jobname: str = "bhns",
                             file_prefix: str | None = None, time_scale: float = 1.0,
-                            time_axis: str = "Msun") -> None:
+                            time_axis: str = "Msun", t_merger: float | None = None) -> None:
   """
   Compute and plot the area-weighted average Y_e (s_00) vs time across all segments.
 
@@ -1762,6 +1590,7 @@ def plot_s00_timeseries_all(output_dirs: list[str], figpath: str, jobname: str =
   file_prefix (str): Prefix of the primitive slice files.
   time_scale (float): Factor converting the time to the displayed units.
   time_axis (str): Displayed time unit.
+  t_merger (float): Merger time for the time plotting label.
 
   Returns:
   None.
@@ -1785,8 +1614,8 @@ def plot_s00_timeseries_all(output_dirs: list[str], figpath: str, jobname: str =
   times  = np.array([r[0] for r in results])
   avg_ye = np.array([r[1] for r in results])
 
-  _plot_timeseries(times * time_scale, avg_ye, r"$\langle Y_e \rangle$", figpath,
-                   f"{jobname}_avg_s00_timeseries.png", time_axis=time_axis)
+  _plot_timeseries((times - (t_merger or 0.0)) * time_scale, avg_ye, r"$\langle Y_e \rangle$", figpath,
+                   f"{jobname}_avg_s00_timeseries.png", time_axis=time_axis, t_merger=t_merger)
 
 # ---------------------------------------------------------------------------
 # System plotter class.
@@ -1808,7 +1637,7 @@ class SystemPlotter:
                show_horizon: bool = False, skip_existing: bool = False,
                show_path: bool = False, path_length: float | None = None,
                path_fade: bool = True, show_marker: bool = True,
-               zoom_domain: tuple | None = None) -> None:
+               zoom_domain: tuple | None = None, t_merger: float | None = None) -> None:
     """
     Initialize the SystemPlotter.
 
@@ -1836,6 +1665,7 @@ class SystemPlotter:
                          e.g. (-20, 20). When set, frames show a square overview
                          (domain) with one tracker-following zoom panel per object
                          above it; the companion panel is then not drawn.
+    t_merger (float): Merger time.
     """
     # Check if plane and time units fit the supported formats.
     if plane not in PLANES:
@@ -1853,7 +1683,7 @@ class SystemPlotter:
     self.units         = units
     self.time_units    = time_units
     self.plane         = plane
-    self.companion     = companion
+    self.companion     = companion if plane == "xy" and zoom_domain is None else "none"
     self.domain        = domain
     self.show_grid     = show_grid
     self.show_trackers = show_trackers
@@ -1877,33 +1707,38 @@ class SystemPlotter:
     self.path_fade     = path_fade
     self.show_marker   = show_marker
     self.zoom_domain   = tuple(zoom_domain) if zoom_domain is not None else None
+    self.t_merger      = t_merger
 
   # Frame output name.
-  def frame_out(self, name: str) -> str:
+  def frame_out(self, name: str, companion: str = "none") -> str:
     """
     Output PNG basename prefix for a frame series.
 
     Parameters:
     name (str): Series name.
+    companion (str): Companion panel.
 
     Returns:
-    '<job>_frame_<name>_<plane>'.
+    '<job>_frame_<name>_<plane>[_<companion>]'.
     """
-    suffix = f"_{self.plane}" + ("_zoom" if self.zoom_domain is not None else "")
-    return f"{self.jobname}_frame_{name}{suffix}"
+    return f"{self.jobname}_frame_{self.frame_dir(name, companion)}"
 
   # Secton output directory.
-  def frame_dir(self, name: str) -> str:
+  def frame_dir(self, name: str, companion: str = "none") -> str:
     """
     Per-series output subfolder.
 
     Parameters:
     name (str): Series name.
+    companion (str): Companion panel.
 
     Returns:
-    '<name>_<plane>' ('<name>_<plane>_zoom' with zoom panels).
+    '<name>_<plane>' plus '_<companion>' or '_zoom'.
     """
-    return f"{name}_{self.plane}" + ("_zoom" if self.zoom_domain is not None else "")
+    suffix = f"_{companion}" if companion != "none" else ""
+    if self.zoom_domain is not None:
+      suffix = "_zoom"
+    return f"{name}_{self.plane}{suffix}"
 
   # Shared tracker/horizon data.
   @property
@@ -2015,10 +1850,11 @@ class SystemPlotter:
       norm = LogNorm(vmin=lo, vmax=hi)
     else:
       norm = Normalize(vmin=lo, vmax=hi)
+    companion = self.companion if comp_prefix is not None else "none"
     render_frames_all(self.output_dirs, self.figpath,
                       file_prefix=file_prefix, var_name=var_name,
                       cmap=cmap, norm=norm, label=label,
-                      out_prefix=self.frame_out(name), subdir=self.frame_dir(name),
+                      out_prefix=self.frame_out(name, companion), subdir=self.frame_dir(name, companion),
                       xlim=self.domain, ylim=self.domain,
                       print_minmax=print_minmax,
                       show_trackers=self.show_trackers, show_refinement=self.show_grid,
@@ -2028,7 +1864,7 @@ class SystemPlotter:
                       scale_factor=scale,
                       skip_existing=self.skip_existing, derived=derived,
                       plane=self.plane,
-                      companion=self.companion if comp_prefix is not None else "none",
+                      companion=companion,
                       coord_scale=self.coord_scale, coord_label=self.coord_label,
                       time_scale=self.time_scale, time_tex=self.time_tex,
                       time_axis=self.time_axis,
@@ -2037,54 +1873,9 @@ class SystemPlotter:
                       dens_comp_prefix=dens_comp_prefix,
                       show_path=self.show_path, path_length=self.path_length,
                       path_fade=self.path_fade, show_marker=self.show_marker,
-                      zoom_domain=self.zoom_domain)
+                      zoom_domain=self.zoom_domain, t_merger=self.t_merger)
 
   # Section renderer.
-  def history(self) -> None:
-    """
-    Plot the baryonic mass and Hamiltonian constraint history.
-
-    Returns:
-    None.
-    """
-    print("[history] Plotting mass & H-norm2...")
-    plot_history_all(self.simpath, self.batchtools, self.figpath, self.jobname,
-                     time_scale=self.time_scale, time_axis=self.time_axis)
-
-  def rho_max(self) -> None:
-    """
-    Plot the max density and min lapse history.
-
-    Returns:
-    None.
-    """
-    print("[rho_max] Plotting rho_max & alpha_min...")
-    plot_user_history_all(self.simpath, self.batchtools, self.figpath, self.jobname,
-                          time_scale=self.time_scale, time_axis=self.time_axis)
-
-  def trackers_plot(self) -> None:
-    """
-    Plot the compact-object trajectories.
-
-    Returns:
-    None.
-    """
-    print("[trackers] Plotting object trajectories...")
-    plot_tracker_trajectories_all(self.output_dirs, self.figpath, self.jobname,
-                                  coord_scale=self.coord_scale,
-                                  coord_label=self.coord_label)
-
-  def run_speed(self) -> None:
-    """
-    Plot the run speed from the logs.
-
-    Returns:
-    None.
-    """
-    print("[run_speed] Plotting run speed from logs...")
-    plot_run_speed_all(self.output_dirs, self.figpath, self.jobname,
-                       time_scale=self.time_scale, time_axis=self.time_axis)
-
   def density(self) -> None:
     """
     Render the density frames.
@@ -2258,7 +2049,8 @@ class SystemPlotter:
       return
     plot_s00_timeseries_all(self.output_dirs, self.figpath, self.jobname,
                             file_prefix=prefix,
-                            time_scale=self.time_scale, time_axis=self.time_axis)
+                            time_scale=self.time_scale, time_axis=self.time_axis,
+                            t_merger=self.t_merger)
 
   def avg_energy(self) -> None:
     """
@@ -2322,10 +2114,6 @@ class SystemPlotter:
     {section: zero-argument callable}.
     """
     table = {
-      "history":     self.history,
-      "rho_max":     self.rho_max,
-      "trackers":    self.trackers_plot,
-      "run_speed":   self.run_speed,
       "density":     self.density,
       "temperature": self.temperature,
       "s00":         self.s00,

@@ -82,7 +82,7 @@ PLOT_CONTOURS="$(_cfg_get plot_contours)"
 DENS_CONTOURS="$(_cfg_get dens_contours)"
 
 #module load python py-matplotlib py-numpy py-scipy
-#module load ffmpeg          # provides ffmpeg for make_movies.sh
+#module load ffmpeg         
 
 # Every key is optional: left blank in config.ini, the flag is omitted and
 # kplot-system applies its own default.
@@ -139,13 +139,8 @@ MOVIE_STRIDE="$(_cfg_get movie_stride)"     # use every Nth frame (1 = all)
 
 echo ""
 echo "=== Making movies from ${FIGPATH} ==="
-bash "${SCRIPT_DIR}/make_movies.sh" "${MOVIE_FPS}" "${MOVIE_STRIDE}" "${FIGPATH}"
-
-# ---------------------------------------------------------------------------
-# Optional cleanup - delete the rendered frame PNGs (movies are kept)
-# ---------------------------------------------------------------------------
-if [[ "${DELETE_FRAMES}" == "true" ]]; then
-    echo ""
-    echo "=== Deleting *_frame_* PNGs under ${FIGPATH} ==="
-    find "${FIGPATH}" -type f -name '*_frame_*_?????.png' -delete
-fi
+MOVIE_ARGS=(--figpath "${FIGPATH}")
+[[ -n "${MOVIE_FPS}"        ]] && MOVIE_ARGS+=(--fps    "${MOVIE_FPS}")
+[[ -n "${MOVIE_STRIDE}"     ]] && MOVIE_ARGS+=(--stride "${MOVIE_STRIDE}")
+[[ "${DELETE_FRAMES}" == "true" ]] && MOVIE_ARGS+=(--delete-frames)
+python3 -m kplot.utils.movie "${MOVIE_ARGS[@]}"

@@ -101,6 +101,9 @@ class Waveform:
     # Keep overlapping times.
     time, i_re, i_im = np.intersect1d(parts["real"].pop("time"), parts["imag"].pop("time"),
                                       return_indices=True)
+    if time.size < 2:
+      print("  Skipping waveform: fewer than two samples!")
+      return
 
     self.psi4_data = {self.radius_key: {
       "time": time,
@@ -155,8 +158,17 @@ class Waveform:
     rstr = self.radius_key
     amp2 = self.psi4_data[rstr]['real']['22']**2 + self.psi4_data[rstr]['imag']['22']**2
 
+    # Ignore junk radiation.
+    time   = self.psi4_data[rstr]['time']
+    amp2   = np.where(time > self.radius + 200.0, amp2, 0.0)
     i_peak = int(np.argmax(amp2))
-    t_merger = float(self.psi4_data[rstr]['time'][i_peak])
+
+    # Check whether signal has decayed after peak.
+    if amp2[-1] > 0.1 * amp2[i_peak] or amp2[i_peak] == 0.0:
+      print("  No merger found in the waveform yet!")
+      self.t_merger = None
+      return
+    t_merger = float(time[i_peak])
     self.t_merger = t_merger
 
 
@@ -281,7 +293,7 @@ class Waveform:
             linewidth=1.5)
     ax.plot(u_wave, amp, color='black', ls='solid', lw=1.0)
     ax.plot(u_wave, -amp, color='black', ls='solid', lw=1.0)
-    ax.set_xlim(0.0, self.t_merger + 100.0)
+    ax.set_xlim(0.0, u_wave[-1] if self.t_merger is None else self.t_merger + 100.0)
     ax.set_xlabel(r'$u/M$')
     ax.set_ylabel(r'$\Re h_{22}/M$')
 

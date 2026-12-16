@@ -260,7 +260,10 @@ if [[ $RUN_PLOT -eq 1 ]]; then
 
     echo ""
     echo "=== Making movies from ${FIGDIR} ==="
-    bash "${SCRIPT_DIR}/../system/make_movies.sh" "${MOVIE_FPS}" "${MOVIE_STRIDE}" "${FIGDIR}"
+    MOVIE_ARGS=(--figpath "${FIGDIR}")
+    [[ -n "${MOVIE_FPS}"        ]] && MOVIE_ARGS+=(--fps    "${MOVIE_FPS}")
+    [[ -n "${MOVIE_STRIDE}"     ]] && MOVIE_ARGS+=(--stride "${MOVIE_STRIDE}")
+    python3 -m kplot.utils.movie "${MOVIE_ARGS[@]}"
     echo "-- Plotting done --------------------------------------------"
 fi
 
