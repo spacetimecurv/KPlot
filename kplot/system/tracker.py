@@ -218,6 +218,7 @@ class Tracker:
               label=f"{tf[0]:.0f}-{tf[-1]:.0f}: " + (f"$e={e:.4f}$" if good else "rejected"))
     ax.set_xlabel(r"$t~[\mathrm{M}_\odot]$")
     ax.set_ylabel(r"$d_\mathrm{coord}~[\mathrm{M}_\odot]$")
+    ax.set_xlim(np.min(t[show]), np.max(t[show]))
     ax.legend(frameon=False)
     ecc_fig = output_path / f"{self.prefix}_eccentricity.png"
     fig.savefig(ecc_fig, dpi=150)

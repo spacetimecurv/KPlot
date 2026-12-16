@@ -5,7 +5,6 @@
 # =============================================================
 # Import necessary standard libaries.
 import re
-import os
 from collections import defaultdict
 import math
 from pathlib import Path
@@ -430,30 +429,34 @@ class Waveform:
 
 
   # Compute the kick.
-  def compute_kick(self, t_merge: float | None = None, insp_min: float = 300.0,
-                   insp_max: float = -200.0, cutoff: float | None = None,
-                   hodograph: bool = False, output_dir: str | None = None) -> None:
+  @mpl.rc_context(STYLE)
+  def compute_kick(self, output_dir: Path, insp_range: tuple = (0.5, 0.25),
+                   cutoff: float | None = None) -> None:
     """
     Compute the kick based on Equs.(12)-(13) of https://journals.aps.org/prd/pdf/10.1103/n7hg-cc2l
-    and store it in self.vkick, self.vxy and self.v0.
+    and store it in self.vkick, self.vxy and self.v0. Plots the hodograph and 
+    writes the kick to file. Needs self.t_merger (use merger_time).
 
     Parameters:
-    t_merge  (float): Merger time from psi4 data (use merger_time).
-    insp_min (float): Minimum time of the v0 correction window.
-    insp_max (float): Maximum time of the v0 correction window w.r.t. to merger time.
-    cutoff   (float): Used for the FFT of hdot.
-    hodograph (bool): Whether to plot a hodograph or not.
     output_dir (str): Where to store the hodograph.
+    insp_range (tuple): Window of the v0 correction in initial orbital periods:
+                        starts insp_range[0] after u=0, ends insp_range[1] before merger.
+    cutoff   (float): Used for the FFT of hdot.
 
     Returns:
     None.
     """
+    if self.psi4_data is None or self.t_merger is None:
+      print(f"  Skipping kick: no waveform data or no merger!")
+      return
+
     CLIGHT_KMS = 299792.458
 
     # Compute hdot_lm.
     cut = self.Omega / np.pi if cutoff is None else cutoff
     self.hdot(cut)
-    u_kick = ret_time(self.psi4_data[self.radius_key]['time'], self.radius, self.Mass)
+    u_kick  = ret_time(self.psi4_data[self.radius_key]['time'], self.radius, self.Mass)
+    u_merge = ret_time(self.t_merger, self.radius, self.Mass)
 
     # Compute the momentum flux.
     self.momentum_flux()
@@ -463,67 +466,66 @@ class Waveform:
     v_xy = -self.Mass * cumulative_trapezoid(Pxy, u_kick, initial=0.) # complex: v_x + i v_y
     v_z  = -self.Mass * cumulative_trapezoid(Pz,  u_kick, initial=0.)
 
-    # Shift the merger time to retarded time.
-    if t_merge is None:
-      raise ValueError("Merger time has to be set.")
-
-    u_merge = ret_time(t_merge, self.radius, self.Mass)
-
     # Integration constant v_0 (Equ. (24) / App. A.3.2).
-    insp = (u_kick > insp_min) & (u_kick < u_merge + insp_max)
-    v0   = -np.mean(v_xy[insp])
-    v_xy = v_xy + v0
+    T_orb = 2 * np.pi / self.Omega
+    u_min = insp_range[0] * T_orb
+    u_max = u_merge - insp_range[1] * T_orb
+    if u_max - u_min < 0.5 * T_orb:
+      print("  Inspiral too short for the v0 correction: using v0 = 0!")
+      v0 = 0.0
+    else:
+      v0 = -np.mean(v_xy[(u_kick > u_min) & (u_kick < u_max)])
 
-    # Print the results.
-    v_kick = np.abs(v_xy[-1]) * CLIGHT_KMS
-    print(f'v_kick^GW = {v_kick:.1f} km/s  (v_z = {v_z[-1]*CLIGHT_KMS:.2f} km/s)')
-
-    self.vkick = v_kick
-    self.vxy   = v_xy
     self.v0    = v0
+    self.vxy   = v_xy + v0
+    self.vkick = np.abs(self.vxy[-1]) * CLIGHT_KMS
+    
+    # Write the kick to file.
+    v_raw = v_xy * CLIGHT_KMS
+    v_cor = self.vxy * CLIGHT_KMS
+    with open(output_dir / f"{self.prefix}_kick_r{self.radius}.txt", "w") as f:
+      f.write(f"# GW kick [km/s], v0 window u = {u_min:.1f} - {u_max:.1f} M_sun"
+              f"{' (too short: v0 = 0)' if v0 == 0.0 else ''}\n")
+      f.write("# 1:v_kick 2:v_x 3:v_y 4:v_z 5:v_kick(v0=0)\n")
+      f.write(f"{self.vkick:.3f} {v_cor[-1].real:.3f} {v_cor[-1].imag:.3f} "
+              f"{v_z[-1] * CLIGHT_KMS:.3f} {np.abs(v_raw[-1]):.3f}\n")
 
     # Plot a hodograph.
-    if hodograph:
-      # Raw and corrected velocity.
-      v_raw = (self.vxy - self.v0) * CLIGHT_KMS
-      v_cor = self.vxy * CLIGHT_KMS
+    i_merge = np.argmin(np.abs(u_kick - u_merge))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12,5))
+    for v_h, col, ls, lab in ((v_raw, 'black',  'dashed', r'$v_0=0$'),
+                              (v_cor, 'purple', 'solid',  r'$v_0\neq0$')):
+      ax1.plot(v_h.real[:i_merge+1], v_h.imag[:i_merge+1],
+                color=col, ls=ls, lw=0.8, label=lab)
+      ax1.plot(v_h.real[i_merge:], v_h.imag[i_merge:],
+                color=col, ls=ls, lw=0.8, alpha=0.3)
+      ax1.plot(v_h.real[i_merge], v_h.imag[i_merge], marker='o', color=col, ms=3)
+      ax1.plot(v_h.real[-1], v_h.imag[-1], marker='*', color=col, ms=10)
+      ax2.plot(u_kick, np.abs(v_h), color=col, ls=ls, lw=0.8, label=lab)
 
-      i_merge = np.argmin(np.abs(u_kick - u_merge))
+    # The centre of the uncorrected spiral, i.e. the offset we are removing.
+    ax1.plot(-self.v0.real * CLIGHT_KMS, -self.v0.imag * CLIGHT_KMS,
+            marker='x', color='black', ms=7, ls='none', label='Spiral centre')
+    ax1.axhline(0., color='grey', lw=0.4)
+    ax1.axvline(0., color='grey', lw=0.4)
+    ax1.set_aspect('equal')
+    ax1.set_xlabel(r'$v_x\;[\mathrm{km\,s^{-1}}]$')
+    ax1.set_ylabel(r'$v_y\;[\mathrm{km\,s^{-1}}]$')
+    ax1.legend(frameon=False, loc='lower center', bbox_to_anchor=(0.5, 1.0),
+                ncol=3, columnspacing=1.2, handletextpad=0.4)
 
-      fig2, (ax1, ax2) = plt.subplots(1, 2, figsize=(12,5))
-      for v_h, col, ls, lab in ((v_raw, 'black',  'dashed', r'$v_0=0$'),
-                                (v_cor, 'purple', 'solid',  r'$v_0\neq0$')):
-        ax1.plot(v_h.real[:i_merge+1], v_h.imag[:i_merge+1],
-                 color=col, ls=ls, lw=0.8, label=lab)
-        ax1.plot(v_h.real[i_merge:], v_h.imag[i_merge:],
-                 color=col, ls=ls, lw=0.8, alpha=0.3)
-        ax1.plot(v_h.real[i_merge], v_h.imag[i_merge], marker='o', color=col, ms=3)
-        ax1.plot(v_h.real[-1], v_h.imag[-1], marker='*', color=col, ms=10)
+    # Magnitude against retarded time.
+    ax2.axvline(u_merge, color='grey', lw=0.5, label='Merger')
+    if v0 != 0.0:
+      ax2.axvspan(u_min, u_max, color='grey', alpha=0.15, lw=0.5, label=r'$v_0$ window')
+    ax2.set_xlim([0., u_merge + 200.])
+    ax2.set_xlabel(r'$u\;[\mathrm{M}_\odot]$')
+    ax2.set_ylabel(r'$|v|\;[\mathrm{km\,s^{-1}}]$')
+    ax2.set_title(rf'$v^{{\rm GW}}_{{\rm kick}}={self.vkick:.1f}\;\mathrm{{km\,s^{{-1}}}}$')
+    ax2.legend(frameon=False)
 
-      # The centre of the uncorrected spiral, i.e. the offset we are removing.
-      ax1.plot(-self.v0.real * CLIGHT_KMS, -self.v0.imag * CLIGHT_KMS,
-              marker='x', color='black', ms=7, ls='none', label='Spiral centre')
-      ax1.axhline(0., color='grey', lw=0.4)
-      ax1.axvline(0., color='grey', lw=0.4)
-      ax1.set_aspect('equal')
-      ax1.set_xlabel(r'$v_x\;[\mathrm{km\,s^{-1}}]$')
-      ax1.set_ylabel(r'$v_y\;[\mathrm{km\,s^{-1}}]$')
-      # Legend above the axes, so it cannot overlap the spiral for any run.
-      ax1.legend(frameon=False, loc='lower center', bbox_to_anchor=(0.5, 1.0),
-                 ncol=3, columnspacing=1.2, handletextpad=0.4)
-
-      # Magnitude against retarded time.
-      ax2.plot(u_kick, np.abs(v_raw), color='black',  ls='dashed', lw=0.8, label=r'$v_0=0$')
-      ax2.plot(u_kick, np.abs(v_cor), color='purple', ls='solid',  lw=0.8, label=r'$v_0\neq0$')
-      ax2.axvline(u_merge, color='grey', lw=0.5, label='Merger')
-      ax2.set_xlim([0.,u_merge-insp_max])
-      ax2.set_xlabel(r'$u$')
-      ax2.set_ylabel(r'$|v|\;[\mathrm{km\,s^{-1}}]$')
-      ax2.set_title(rf'$v^{{\rm GW}}_{{\rm kick}}={self.vkick:.1f}\;\mathrm{{km\,s^{{-1}}}}$')
-      ax2.legend(frameon=False)
-
-      fig2.tight_layout()
-      if output_dir is not None:
-        plt.savefig(os.path.join(output_dir, 'hodograph.png'), dpi=150)
-      else:
-        plt.show()
+    kick_fig = output_dir / f"{self.prefix}_hodograph_r{self.radius}.png"
+    fig.tight_layout()
+    fig.savefig(output_dir / f'{self.prefix}_hodograph_r{self.radius}.png', dpi=150)
+    plt.close(fig)
+    print(f"  Wrote {kick_fig}...")

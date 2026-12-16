@@ -64,6 +64,7 @@ if __name__ == '__main__':
   wave_madm   = get_opt(cp["waveform"], "madm", float)
   wave_jang   = get_opt(cp["waveform"], "jang", float)
   wave        = Waveform(simpath, wave_radius, wave_madm, wave_jang, batch)
+  floats = lambda v: tuple(float(x) for x in v.strip("()[] ").split(","))
 
   t_merger = None
   if wave_madm is None or wave_jang is None:
@@ -73,8 +74,10 @@ if __name__ == '__main__':
     if wave.t_merger is not None:
       t_merger = ret_time(wave.t_merger, wave_radius, wave_madm)
     wave.plot_strain(wave_out)
-
-  # TODO: GW kick (write to file).
+    wave.compute_kick(
+      wave_out,
+      insp_range=get_opt(cp["waveform"], "insp_range", floats, default=(0.5, 0.25))
+    )
 
   # -------------------------------------------------
   # 5. Horizon data.
@@ -101,7 +104,6 @@ if __name__ == '__main__':
   tracker_out.mkdir(parents=True, exist_ok=True)
   tracker = Tracker(simpath, jobname, batch)
   tracker.plot_tracker(tracker_out)
-  floats = lambda v: tuple(float(x) for x in v.strip("()[] ").split(","))
 
   # Eccentricity.
   tracker.calc_eccentricity(
