@@ -81,7 +81,7 @@ class MeshBlock:
         if not 1 <= len(tracker_files) <= 2:
           raise SystemExit(f"Expected one or two tracker files under {tracker_path}, "
                            f"found {[f.name for f in tracker_files]}!")
-        tracker = Tracker(*tracker_files)
+        tracker = Tracker(tracker_path, tracker_files[0].name.rsplit(".co_", 1)[0], batchtools=False)
       for ico in range(nco):
         if tracker_path is not None:
           c = tracker.tracker_pos(ico, float(time))
@@ -210,7 +210,7 @@ class MeshBlock:
                        f"found {[f.name for f in tracker_files]}!")
 
     # Create tracker object.
-    tracker = Tracker(*tracker_files)
+    tracker = Tracker(tracker_path, tracker_files[0].name.rsplit(".co_", 1)[0], batchtools=False)
 
     # Get the grid setup of base level.
     xmin, xmax = pf.get('mesh', 'x1min'), pf.get('mesh', 'x1max')

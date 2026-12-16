@@ -1,35 +1,80 @@
 """Utility for handling AthenaK tracker files."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Import necessary standard libaries.
 import re
-import os
-from collections import defaultdict
 import warnings
+from pathlib import Path
 
 # Import necessary third-party libraries.
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
-from scipy.optimize import curve_fit
 
+# KPlot utility.
+from kplot.utils.catalog import load_file_segments
+from kplot.utils.plotting import COLORS, STYLE
+
+
+# =============================================================
+# AthenaK file templates.
+# =============================================================
+# AthenaK file name (CHANGE if code changes convention).
+TRACKER_FILE = "{jobname}.co_{index}.txt"
+
+
+# =============================================================
+# Tracker class.
+# =============================================================
 # Define the horizon finder class.
 class Tracker:
   """
   A class to handle AthenaK's tracker files.
   """
 
-  def __init__(self, tracker_path_0: str, tracker_path_1: str | None = None) -> None:
+  def __init__(self, simpath: str, jobname: str, batchtools: bool = True) -> None:
     """
     Point the class to the tracker files, i.e. <job>.co_0/1.txt.
 
     Parameters:
-    tracker_path_0 (str): The path to the first tracker file.
-    tracker_path_1 (str): The path to the second tracker file (optional, e.g.
-                          post-merger only one tracker is needed).
+    simpath (str): Path to the simulation directory.
+    jobname (str): Name of the job.
+    batchtools (bool): Whether batchtools segments are present.
     """
-    self.tracker_path_0 = tracker_path_0
-    self.tracker_path_1 = tracker_path_1
+    self.simpath      = simpath
+    self.jobname      = jobname
+    self.batchtools   = batchtools
+    self.prefix       = Path(simpath).resolve().name
+    self.tracker_data = None
+
+    # Load the data.
     self.load_tracker_data()
+
+
+  @staticmethod
+  def _read_tracker_file(path: str) -> dict:
+    """
+    Read one tracker file into a {column: data} dict.
+
+    Parameters:
+    path (str): Path to the tracker file.
+
+    Returns:
+    dict holding {column: data}.
+    """
+    with open(path) as f:
+      name    = f.readline().lstrip("#").strip()
+      headers = re.findall(r'\d+:([^\s]+)', f.readline())
+      rows    = [l for l in f if not l.startswith("#") and len(l.split()) >= len(headers)]
+
+    with warnings.catch_warnings():
+      warnings.simplefilter('ignore') # empty tracker files
+      data = np.loadtxt(rows, ndmin=2).reshape(-1, len(headers))
+    
+    return {"object": name, **{h: data[:,i] for i, h in enumerate(headers)}}
+
 
   # Load the tracker data.
   def load_tracker_data(self) -> None:
@@ -39,40 +84,14 @@ class Tracker:
     Returns:
     None.
     """
-    paths = [p for p in (self.tracker_path_0, self.tracker_path_1) if p is not None]
-    for path in paths:
-      if not os.path.exists(path):
-        raise FileNotFoundError(f"Tracker file not found at: {path}")
+    data = {}
+    for k in (0, 1):
+      name = TRACKER_FILE.format(jobname=self.jobname, index=k)
+      d = load_file_segments(self.simpath, name, self._read_tracker_file, self.batchtools)
+      if d is not None:
+        data[k] = d
+    self.tracker_data = data or None
 
-    # Build a dictionary.
-    dict_complete = defaultdict(dict)
-
-    for j, path in enumerate(paths):
-      # Find the headers.
-      with open(path) as f:
-        object = f.readline().lstrip("#").strip()
-        header_line = f.readline().strip()
-
-      headers = re.findall(r'\d+:([^\s]+)', header_line)
-
-      # Read the data with numpy.
-      try:
-        with warnings.catch_warnings():
-          warnings.simplefilter('ignore') # empty tracker files
-          data = np.loadtxt(path, comments='#', ndmin=2)
-      except ValueError:
-        raise SystemExit(f"Error loading {path}!")
-
-      # Create a dictionary.
-      data_dict = {name: data[:, i] for i, name in enumerate(headers)}
-      dict_complete[j] = data_dict
-      dict_complete[j]["object"] = object
-
-    self.tracker_data = dict_complete
-    if self.tracker_data:
-      print("$ Tracker data loaded successfully...")
-    else:
-      raise SystemExit("$ Tracker data not loaded successfully!")
 
   # Find tracker position for tracker 'ico' at time t.
   def tracker_pos(self, ico: int | str, t: float) -> tuple[float, float, float]:
@@ -98,141 +117,119 @@ class Tracker:
 
     return best[1]
 
+
   # Plot the tracker data.
-  def plot_tracker(self, output_path: str | None = None, save: bool = False) -> None:
+  @mpl.rc_context(STYLE)
+  def plot_tracker(self, output_path: Path) -> None:
     """
     Simple function to plot the tracker points in time on the xy-plane.
 
     Parameters:
-    output_path (str): Path where to store the plot.
-    save (bool): Whether to store the plot or not.
+    output_path (Path): Path where to store the plot.
 
     Returns:
     None.
     """
     if self.tracker_data is None:
-      raise ValueError("Tracker data not loaded. Call load_tracker_data() first.")
-
-    # Plot style.
-    mpl.rcParams['lines.linewidth'] = 1.5
-    mpl.rcParams['lines.linestyle'] = 'solid'
-    mpl.rcParams['axes.labelsize']  = 16
-    mpl.rcParams['text.usetex']     = True
-    mpl.rcParams['font.family']     = 'Computer Modern Serif'
-    mpl.rcParams['xtick.labelsize'] = 16
-    mpl.rcParams['ytick.labelsize'] = 16
-
-    # Load the data.
-    trac = self.tracker_data
-
-    colors = ['#D55E00', '#009E73']
-    labels = [f'Tracker 0 ({trac[0]["object"]})', f'Tracker 1 ({trac[1]["object"]})']
-
+      print("  Skipping tracker plot: no data!")
+      return
+    
+    fig, ax = plt.subplots(figsize=(6, 6), layout='compressed')
+    for k, d in self.tracker_data.items():
+      ax.plot(d["x"], d["y"], color=COLORS[k + 1], lw=1.0, label=d["object"])
+    
     # Plot the data.
-    fig, ax = plt.subplots(1,1,figsize=(8,8))
-    ax.plot(trac[0]["x"], trac[0]["y"], color=colors[0], label=labels[0])
-    ax.plot(trac[1]["x"], trac[1]["y"], color=colors[1], label=labels[1])
-    ax.set_xlabel(r'$x$ [code units]')
-    ax.set_ylabel(r'$y$ [code units]')
+    ax.set_xlabel(r'$x~[\mathrm{M}_\odot]$')
+    ax.set_ylabel(r'$y~[\mathrm{M}_\odot]$')
+    ax.set_aspect("equal", adjustable="datalim")
     ax.legend(frameon=False)
-    fig.tight_layout()
+    tracker_fig = output_path / f"{self.prefix}_tracker.png"
+    fig.savefig(tracker_fig, dpi=150)
+    plt.close(fig)
+    print(f"  Wrote {tracker_fig}...")
 
-    if save:
-      plt.savefig(output_path, dpi=150)
-    else:
-      plt.show()
 
   # Calculate the eccentricity from tracker data.
-  def calc_eccentricity(self, t_fit_min: float, t_fit_max: float, t_min_plot: float,
-                        t_max_plot: float, init_guess: list, bounds: tuple,
-                        output_path: str | None = None,
-                        save: bool = False) -> tuple[np.ndarray, np.ndarray, float]:
+  @mpl.rc_context(STYLE)
+  def calc_eccentricity(self, output_path: Path, d_range: tuple = (0.95, 0.7)) -> float | None:
     """
     Compute the residual eccentricity from tracker data.
 
     Parameters:
-    t_fit_min (float): Minimum time for the fit.
-    t_fit_max (float): Maximum time for the fit.
-    t_min_plot (float): Minimum time for the plot.
-    t_max_plot (float): Maximum time for the plot.
-    init_guess (list): Initial guess for the fit parameters.
-    bounds (tuple): Bounds for the fit parameters.
-    output_path (str): Path where to store the plot.
-    save (bool): Whether to store the plot or not.
+    output_path (Path): Path where to store the plot.
+    d_range (tuple): Fit window starts, where the distance first drops below these 
+                     fractions of the initial distance.
 
     Returns:
-    (fit parameters, covariance, eccentricity).
+    Median eccentricity of the good fits; None if there are none.
     """
-    if self.tracker_data is None:
-      raise ValueError("Tracker data not loaded. Call load_tracker_data() first.")
+    if self.tracker_data is None or len(self.tracker_data) < 2:
+      print("  Skipping eccentricity: needs both trackers!")
+      return None
 
-    # Define the fit formula.
-    def tracker_fit(t: np.ndarray, S0: float, A0: float, A1: float, B: float, of: float,
-                    phi: float) -> np.ndarray:
-      """
-      Phenomenological fit function for the tracker data from https://arxiv.org/pdf/1507.07100.
+    co0, co1   = self.tracker_data[0], self.tracker_data[1]
+    t, i0, i1  = np.intersect1d(co0["time"], co1["time"], return_indices=True)
+    dx, dy, dz = (co0[x][i0] - co1[x][i1] for x in ("x", "y", "z"))
+    d     = np.sqrt(dx**2 + dy**2 + dz**2)
+    phase = np.unwrap(np.arctan2(dy, dx))
 
-      Parameters:
-      t (np.ndarray): Time.
-      S0, A0, A1, B, of, phi (float): Fit parameters.
+    # Fit window.
+    t_min, t_max = (t[d < f * d[0]][0] if (d < f * d[0]).any() else t[-1] for f in d_range)
 
-      Returns:
-      Coordinate separation at t.
-      """
-      return S0 + A0*t + 1/2*(A1*t**2) - B/of*np.cos(of*t + phi)
+    # Fit d = S0 + A0*t + A1*t^2/2 - B/w*cos(w*t + phi) (arXiv:1507.07100) in five windows.
+    # CHANGE the windows if needed.
+    fits = []
+    for lo, hi in ((0.0, 1.0), (0.0, 0.9), (0.0, 0.8), (0.1, 1.0), (0.2, 1.0)):
+      idx = np.flatnonzero((t >= t_min + lo * (t_max - t_min)) & (t <= t_min + hi * (t_max - t_min)))
+      norb = abs(phase[idx[-1]] - phase[idx[0]]) / (2 * np.pi) if idx.size > 10 else 0.0
+      if norb < 1.0:
+        continue
+      idx = idx[::max(1, idx.size // 1000)]
+      tf, df = t[idx], d[idx]
 
-    # Prepare the data.
-    co0 = self.tracker_data[0]
-    co1 = self.tracker_data[1]
+      # Linear fit for each trial frequency w.
+      w_orb = 2 * np.pi * norb / (tf[-1] - tf[0])
+      scan  = []
+      for w in np.linspace(0.5, 1.2, 71) * w_orb:
+        A = np.stack([np.ones_like(tf), tf, tf**2 / 2, np.cos(w * tf), np.sin(w * tf)], axis=1)
+        c = np.linalg.lstsq(A, df, rcond=None)[0]
+        scan.append((np.sqrt(np.mean((A @ c - df)**2)), np.hypot(c[3], c[4]) / d[0], w / w_orb, A @ c))
+      best = int(np.argmin([s[0] for s in scan]))
+      good = 0 < best < len(scan) - 1 # reject w at the edge
+      fits.append((tf, *scan[best], good))
 
-    t = co0["time"]
-    d = np.sqrt((co0["x"] - co1["x"])**2 + (co0["y"] - co1["y"])**2 + (co0["z"] - co1["z"])**2)
+    ecc = [e for _, _, e, _, _, good in fits if good]
+    res = float(np.median(ecc)) if ecc else None
+    txt = f"{res:.5f} (min {min(ecc):.5f}, max {max(ecc):.5f})" if ecc else "no good fit"
+    print(f"  Eccentricity: {txt}")
 
-    # Compute the fit.
-    mask = (t >= t_fit_min) & (t <= t_fit_max)
-    tf = t[mask]
-    df = d[mask]
+    # Write the file.
+    with open(output_path / f"{self.prefix}_eccentricity.txt", "w") as f:
+      f.write(f"# Eccentricity: {txt}\n# 1:t_min 2:t_max 3:e 4:w/w_orb 5:rms 6:good\n")
+      for tf, rms, e, w, _, good in fits:
+        f.write(f"{tf[0]:.2f} {tf[-1]:.2f} {e:.6f} {w:.3f} {rms:.3e} {int(good)}\n")
 
-    # Initial guess for the fit parameters.
-    p0 = init_guess
-    bounds = bounds
-
-    parameters, covariance = curve_fit(
-      tracker_fit,
-      tf,
-      df,
-      p0=p0,
-      bounds=bounds,
-      maxfev=100000
-    )
-
-    # Eccentricity.
-    B = parameters[3]
-    o = parameters[4]
-    e = np.abs(B / (d[0]*o))
-    print(f'The eccentricity is e = {e}')
-
-    # Plot the data.
-    props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
-    fig, ax = plt.subplots(1,1,figsize=(8,5))
-    ax.plot(t, d, color='black', label='Data')
-    ax.plot(tf, tracker_fit(tf, *parameters), ls='dashed', color='red', label='Fit')
-    ax.text(0.05, 0.05, rf'$e=${e:.4f}', transform=ax.transAxes, fontsize=14,
-            verticalalignment='bottom', bbox=props)
-    ax.set_xlabel(r'$t\ [M_{\odot}]$')
-    ax.set_ylabel(r'$d_{\mathrm{coord}}$')
-    ax.set_xlim(t_min_plot, t_max_plot)
+    # Plot the data and fits.
+    fig, ax = plt.subplots(figsize=(8, 5), layout="compressed")
+    show = t <= 1.1 * t_max
+    ax.plot(t[show], d[show], color="black", lw=3.0, alpha=0.3, label="Data")
+    for i, (tf, _, e, _, fit, good) in enumerate(fits):
+      ax.plot(tf, fit, color=COLORS[i], lw=1.2, ls="-" if good else ":",
+              label=f"{tf[0]:.0f}-{tf[-1]:.0f}: " + (f"$e={e:.4f}$" if good else "rejected"))
+    ax.set_xlabel(r"$t~[\mathrm{M}_\odot]$")
+    ax.set_ylabel(r"$d_\mathrm{coord}~[\mathrm{M}_\odot]$")
     ax.legend(frameon=False)
+    ecc_fig = output_path / f"{self.prefix}_eccentricity.png"
+    fig.savefig(ecc_fig, dpi=150)
+    plt.close(fig)
+    print(f"  Wrote {ecc_fig}...")
 
-    fig.tight_layout()
-    if save:
-      plt.savefig(output_path, dpi=150)
-    else:
-      plt.show()
-
-    return parameters, covariance, e
+    return res
 
 
+# =============================================================
+# RefineTracker class.
+# =============================================================
 # Define RefineTracker class.
 class RefineTracker:
   """

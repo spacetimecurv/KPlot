@@ -297,9 +297,11 @@ class Waveform:
     ax.set_xlabel(r'$u/M$')
     ax.set_ylabel(r'$\Re h_{22}/M$')
 
+    wave_fig = output_dir / f"{self.prefix}_waveform_data_r{self.radius}.png"
     fig.tight_layout()
-    plt.savefig(output_dir / f"{self.prefix}_waveform_data_r{self.radius}.png", dpi=150)
+    plt.savefig(wave_fig, dpi=150)
     plt.close(fig)
+    print(f"  Wrote {wave_fig}...")
 
 
   # Mode-coupling coefficients (https://arxiv.org/pdf/0912.1285).

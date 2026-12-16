@@ -20,7 +20,7 @@ from scipy.integrate import cumulative_trapezoid
 from kplot.system.units import CGS, GEOMETRIC_SOLAR
 from kplot.system.horizon import HORIZON_SUMMARY, HorizonFinder
 from kplot.system.history import HISTORY_FILE
-from kplot.system.tracker import Tracker
+from kplot.system.tracker import Tracker, TRACKER_FILE
 from kplot.utils.catalog import find_segments, merge_segments
 import kplot.utils.bin3d as bc
 
@@ -260,12 +260,8 @@ class RHINE:
     Returns:
     Dictionary holding the tracker data, or None if no file exists.
     """
-    paths = self.segment_files(f"{self.jobname}.co_{index}.txt", tracker_path)
-    chunks = []
-    for p in paths:
-      tracker = Tracker(str(p))
-      tracker.load_tracker_data()
-      chunks.append(tracker.tracker_data[0])
+    paths = self.segment_files(TRACKER_FILE.format(jobname=self.jobname, index=index), tracker_path)
+    chunks = [Tracker._read_tracker_file(str(p)) for p in paths]
     chunks = [c for c in chunks if c["time"].size]
 
     return merge_segments(chunks) if chunks else None

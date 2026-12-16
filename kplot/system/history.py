@@ -227,5 +227,7 @@ class History:
     
     axes[-1].set_xlabel(xlabel)
     
-    fig.savefig(output_path / f"{self.prefix}_history_{self.kind}.png", dpi=150)
+    hst_fig = output_path / f"{self.prefix}_history_{self.kind}.png"
+    fig.savefig(hst_fig, dpi=150)
     plt.close(fig)
+    print(f"  Wrote {hst_fig}...")

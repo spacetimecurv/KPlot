@@ -285,5 +285,7 @@ class HorizonFinder:
     xlabel = r"$t$ [ms]" if merger_time is None else r"$t - t_\mathrm{mrg}$ [ms]"
     ax[3].set_xlabel(xlabel)
 
-    plt.savefig(output_path / f"{self.prefix}_horizon_{self.index}_data.png", dpi=150)
+    horizon_fig = output_path / f"{self.prefix}_horizon_{self.index}_data.png"
+    plt.savefig(horizon_fig, dpi=150)
     plt.close(fig)
+    print(f"  Wrote {horizon_fig}...")

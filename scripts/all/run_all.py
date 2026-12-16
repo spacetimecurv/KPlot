@@ -21,6 +21,7 @@ from kplot.sphere.mergertime import merger_time
 from kplot.system.history import History
 from kplot.system.horizon import HorizonFinder
 from kplot.system.plotter import SystemPlotter
+from kplot.system.tracker import Tracker
 from kplot.system.waveforms import Waveform
 from kplot.utils.cli import get_opt
 from kplot.utils.movie import make_movies
@@ -39,8 +40,8 @@ if __name__ == '__main__':
   with open(config) as f:
     cp.read_file(f)
 
-  for name in ("waveform", "horizon", "history", "plotter", "plotter-sections",
-               "ejecta"):
+  for name in ("waveform", "horizon", "history", "tracker", "plotter", 
+               "plotter-sections", "ejecta"):
     if not cp.has_section(name):
       cp.add_section(name) # uses the defaults
   
@@ -96,13 +97,22 @@ if __name__ == '__main__':
   
   # -------------------------------------------------
   # 7. Tracker data and eccentricity.
-  
+  tracker_out = outdir / "tracker"
+  tracker_out.mkdir(parents=True, exist_ok=True)
+  tracker = Tracker(simpath, jobname, batch)
+  tracker.plot_tracker(tracker_out)
+  floats = lambda v: tuple(float(x) for x in v.strip("()[] ").split(","))
+
+  # Eccentricity.
+  tracker.calc_eccentricity(
+    output_path=tracker_out,
+    d_range=get_opt(cp["tracker"], "d_range", floats, default=(0.95, 0.7))
+  )
 
   # -------------------------------------------------
   # 8. 2D slices.
   fig_out = outdir / "slices"
   fig_out.mkdir(parents=True, exist_ok=True)
-  floats = lambda v: tuple(float(x) for x in v.strip("()[] ").split(","))
 
   # Initiate the plotter.
   plotter = SystemPlotter(

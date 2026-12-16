@@ -42,12 +42,12 @@ from matplotlib.collections import LineCollection
 # Import athplot utilities from plot-tools.
 from athplot.load_ath_bin import BinaryData
 from athplot.group_data import GroupData
-from athplot.tracker import Tracker
 
 # Import AthenaK unit conversions / render parameters.
 from kplot.system.units import AthenaK_Units
 from kplot.utils.catalog import scan
 from kplot.system.horizon import HorizonFinder
+from kplot.system.tracker import Tracker
 
 # ---------------------------------------------------------------------------
 # Global plot style.
@@ -494,49 +494,25 @@ def _tracker_plane_coords(tracker: _CombinedTracker,
   return tracker.y, tracker.z
 
 # Load the CO tracker files into a CombinedTracker object.
-def load_trackers_all(output_dirs: list[str],
-                      jobname: str = "bhns") -> list[_CombinedTracker | None]:
+def load_trackers_all(simpath: str, jobname: str = "bhns",
+                      batchtools: bool = True) -> list[_CombinedTracker | None]:
   """
   Load and concatenate the tracker files co_0/co_1 across all segments.
 
   Parameters:
-  output_dirs (list[str]): Segment directories.
+  simpath (str): Simulation directory.
   jobname (str): AthenaK job name.
+  batchtools (bool): Whether simpath holds batchtools output-XXXX segments.
 
   Returns:
   Both trackers, None where no file is found.
   """
+  data = Tracker(simpath, jobname, batchtools).tracker_data or {}
   trackers = []
   for k in (0, 1):
-    times_list, x_list, y_list, z_list = [], [], [], []
-    label = None
-    for d in output_dirs:
-      fpath = os.path.join(d, f"{jobname}.co_{k}.txt")
-      if os.path.exists(fpath):
-        try:
-          if label is None:
-            with open(fpath) as f:
-              first = f.readline().strip()
-            if first.startswith("#") and ":" not in first:
-              label = first.lstrip("#").strip() or None
-          t = Tracker(fpath)
-          times_list.append(t.time)
-          x_list.append(t.x)
-          y_list.append(t.y)
-          z_list.append(t.z)
-        except Exception as e:
-          print(f"  Warning: could not load {fpath}: {e}")
-
-    if not times_list:
-      print(f"  No tracker files found for object {k}")
-      trackers.append(None)
-      continue
-
-    times, xs, ys, zs = _dedup_by_time(np.concatenate(times_list),
-                                       np.concatenate(x_list),
-                                       np.concatenate(y_list),
-                                       np.concatenate(z_list))
-    trackers.append(_CombinedTracker(times, xs, ys, zs, label=label or f"CO {k + 1}"))
+    d = data.get(k)
+    trackers.append(None if d is None else _CombinedTracker(d["time"], d["x"], d["y"], 
+                                              d["z"], label=d["object"] or f"CO {k + 1}"))
   return trackers
 
 
@@ -846,27 +822,6 @@ def collect_combined_frames(output_dirs: list[str], file_prefix: str | list[str]
         xz_fpaths = candidates
     result.append((global_idx, xy_fpaths, xz_fpaths))
   return result
-
-
-# Deduplicate frames.
-def _dedup_by_time(all_times: np.ndarray, *arrays: np.ndarray) -> tuple[np.ndarray, ...]:
-  """
-  Sort by time and keep the last occurrence of each time.
-
-  Parameters:
-  all_times (np.ndarray): Times.
-  *arrays (np.ndarray): Arrays aligned with all_times.
-
-  Returns:
-  (times, *arrays) after sorting and deduplication.
-  """
-  sort_idx = np.argsort(all_times, kind='stable')
-  all_times = all_times[sort_idx]
-  arrays = [a[sort_idx] for a in arrays]
-
-  _, first_in_rev = np.unique(all_times[::-1], return_index=True)
-  keep = np.sort(len(all_times) - 1 - first_in_rev)
-  return (all_times[keep], *(a[keep] for a in arrays))
 
 # ---------------------------------------------------------------------------
 # Diagnostic history / time-series plots
@@ -1750,7 +1705,7 @@ class SystemPlotter:
     Trackers from load_trackers_all.
     """
     if self._trackers is None:
-      self._trackers = load_trackers_all(self.output_dirs, self.jobname)
+      self._trackers = load_trackers_all(self.simpath, self.jobname, self.batchtools)
     return self._trackers
 
   @property
