@@ -96,7 +96,7 @@ In practice it is easier to drive everything through \var{run\_analysis.sh} in
 \var{scripts/sphere/}: it reads the machine-specific paths and the run parameters from
 \var{config.ini} next to it, auto-discovers all \var{output-*/sph} segment directories
 under \var{simpath}, obtains the merger time from the GW $(2,2)$ mode via
-\var{kplot-sphere-mergertime}, and passes everything on as command-line arguments. The
+\var{kplot-waveform-mergertime}, and passes everything on as command-line arguments. The
 ejecta and neutrino analyses share no state and are run concurrently by the wrapper.
 The configuration file is plain INI and is parsed, never executed:
 \begin{verbatim}

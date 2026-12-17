@@ -1,5 +1,8 @@
 """Scripts to analyze transition EOS + RHINE output."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 from pathlib import Path
 import argparse
@@ -18,12 +21,17 @@ from scipy.integrate import cumulative_trapezoid
 
 # KPlot utility.
 from kplot.system.units import CGS, GEOMETRIC_SOLAR
-from kplot.system.horizon import HORIZON_SUMMARY, HorizonFinder
-from kplot.system.history import HISTORY_FILE
-from kplot.system.tracker import Tracker, TRACKER_FILE
-from kplot.utils.catalog import find_segments, merge_segments
+from kplot.system.horizon import HorizonFinder
+from kplot.system.history import History
+from kplot.system.tracker import Tracker
+from kplot.utils.catalog import find_segments
 import kplot.utils.bin3d as bc
+from kplot.utils.style import _style, _DIM, _CYAN, _BOLD
 
+
+# =============================================================
+# Defaults and helpers.
+# =============================================================
 # Animation keys.
 PANELS = [
   # (key, source, title, norm-spec, cmap, cbar label)
@@ -51,6 +59,7 @@ RATE_KEYS = {"rhine_dye", "rhine_dyn", "rhine_dya", "rhine_dyh", "rhine_dah",
 
 # Density contour levels drawn on every panel [g/cm^3].
 RHO_LEVELS = [1e6, 1e8, 1e10, 1e12]
+
 
 # Animation helper functions.
 def make_norm(spec: tuple[str, float, float]) -> Normalize:
@@ -100,6 +109,7 @@ def composite(blocks: list, key: str, npix: int, half_width: float) -> np.ndarra
     out[np.ix_(my, mx)] = z[np.ix_(iy[my], ix[mx])]
   return out
 
+
 # Slice (.bin) handling.
 def load_slice(path: str | Path, plane: str, len_conv: float) -> tuple[float, list, list[str]]:
   """
@@ -127,6 +137,10 @@ def load_slice(path: str | Path, plane: str, len_conv: float) -> tuple[float, li
     blocks.append((ext, lvl[b], vals))
   return d["time"], blocks, d["var_names"]
 
+
+# =============================================================
+# RHINE class.
+# =============================================================
 # Define the RHINE class.
 class RHINE:
   """
@@ -151,29 +165,10 @@ class RHINE:
     self.hst_path = Path(hst_path) if hst_path is not None else None
     self.figpath = Path(figpath) if figpath is not None else self.simpath / "Figs"
     self.segments = [Path(s) for s in find_segments(str(self.simpath), batchtools)]
-    print(f"$ Found {len(self.segments)} segment(s) under {self.simpath}...")
+    print(f"  {_style('$', _DIM)} Found {_style(len(self.segments), _BOLD)} segment(s) under {_style(self.simpath, _CYAN)}...")
 
     # Load the data.
     self.load_hst_data()
-
-
-  def segment_files(self, name: str, explicit: str | None = None) -> list[Path]:
-    """
-    Find the file 'name' in all segments.
-
-    Parameters:
-    name (str): File name inside a segment.
-    explicit (str): Explicit file that overrides the segments.
-
-    Returns:
-    Paths of 'name' over all segments, or [explicit] if given.
-    """
-    if explicit is not None:
-      if not Path(explicit).is_file():
-        raise FileNotFoundError(f"File not found at: {explicit}")
-      return [Path(explicit)]
-
-    return [s / name for s in self.segments if (s / name).is_file()]
 
 
   def output_path(self, output_dir: str | None, name: str) -> Path:
@@ -201,31 +196,15 @@ class RHINE:
     Returns:
     Dictionary holding the hst data.
     """
-    paths = self.segment_files(HISTORY_FILE.format(jobname=self.jobname, kind="user"), self.hst_path)
-    if not paths:
-      raise FileNotFoundError(f"No {self.jobname}.user.hst found under {self.simpath}!")
+    if self.hst_path is not None:
+      history = History.from_file(self.hst_path)
+    else:
+      history = History(self.simpath, self.jobname, "user", self.batchtools)
+    if history.history_data is None:
+      raise FileNotFoundError(f"No data from {self.jobname}.user.hst under {self.simpath}!")
+    self.hst_user_data = history.history_data
 
-    chunks = []
-    for path in paths:
-      # Find the headers.
-      with open(path) as f:
-        f.readline()
-        header_line = f.readline().strip()
-      headers = re.findall(r'\[\d+\]=(\S+)', header_line)
-
-      # Read the data with numpy (skip segments without data).
-      data = np.loadtxt(path, comments='#', ndmin=2)
-      if data.shape[0] == 0:
-        continue
-
-      # Create a dictionary.
-      chunks.append({name: data[:, i] for i, name in enumerate(headers)})
-
-    if not chunks:
-      raise SystemExit(f"No data in {self.jobname}.user.hst!")
-    self.hst_user_data = merge_segments(chunks)
-
-    print(f"$ Successfully loaded the data from {len(paths)} <job>.user.hst file(s)...")
+    print(f"  {_style('$', _DIM)} Successfully loaded the <job>.user.hst data...")
     return self.hst_user_data
 
 
@@ -241,11 +220,9 @@ class RHINE:
     Returns:
     Dictionary holding the horizon data, or None if no file exists.
     """
-    paths = self.segment_files(HORIZON_SUMMARY.format(jobname=self.jobname, index=index), horizon_path)
-    chunks = [HorizonFinder._read_horizon_file(str(p)) for p in paths]
-    chunks = [c for c in chunks if c["time"].size]
-
-    return merge_segments(chunks) if chunks else None
+    if horizon_path is not None:
+      return HorizonFinder.from_file(horizon_path).horizon_data
+    return HorizonFinder(self.simpath, self.jobname, index, self.batchtools).horizon_data
 
 
   def load_tracker_data(self, tracker_path: str | None = None, index: int = 0) -> dict | None:
@@ -260,11 +237,10 @@ class RHINE:
     Returns:
     Dictionary holding the tracker data, or None if no file exists.
     """
-    paths = self.segment_files(TRACKER_FILE.format(jobname=self.jobname, index=index), tracker_path)
-    chunks = [Tracker._read_tracker_file(str(p)) for p in paths]
-    chunks = [c for c in chunks if c["time"].size]
-
-    return merge_segments(chunks) if chunks else None
+    if tracker_path is not None:
+      return Tracker.from_file(tracker_path, index).tracker_data[index]
+    data = Tracker(self.simpath, self.jobname, self.batchtools).tracker_data or {}
+    return data.get(index)
 
 
   def find_slices(self, var: str, plane: str) -> dict[int, Path]:
@@ -340,7 +316,7 @@ class RHINE:
 
     out_path = self.output_path(output_dir, "rhine_diagnostics.png")
     plt.savefig(out_path, dpi=150)
-    print(f"$ Saved diagnostics plot to {out_path}...")
+    print(f"  {_style('$', _DIM)} Saved diagnostics plot to {_style(out_path, _CYAN)}...")
     plt.close(fig)
 
 
@@ -420,7 +396,7 @@ class RHINE:
 
     out_path = self.output_path(output_dir, "heating_split.png")
     plt.savefig(out_path, dpi=150)
-    print(f"$ Saved diagnostics plot to {out_path}...")
+    print(f"  {_style('$', _DIM)} Saved diagnostics plot to {_style(out_path, _CYAN)}...")
     plt.close(fig)
 
 
@@ -462,7 +438,7 @@ class RHINE:
     frames = sorted(set(aux) & set(prim))[:nmax][::stride]
     if not frames:
       raise SystemExit(f"No rhine_aux/mhd_w_bcc {plane} slices found under {self.simpath}!")
-    print(f"$ Rendering {len(frames)} {plane} slices ({frames[0]:05d}-{frames[-1]:05d})...")
+    print(f"  {_style('$', _DIM)} Rendering {_style(len(frames), _BOLD)} {plane} slices ({frames[0]:05d}-{frames[-1]:05d})...")
 
     # Load the horizon and the BH tracker.
     horizon = self.load_horizon_data(horizon_path, bh_index)
@@ -473,7 +449,7 @@ class RHINE:
       hz_t, hz_r = horizon["time"][hz], horizon["meanradius"][hz] * length_conv
       have_horizon = hz_t.size > 0
     if not have_horizon:
-      print("$ No horizon and tracker data (or horizon never found), skipping the BH...")
+      print(f"  {_style('$', _DIM)} No horizon and tracker data (or horizon never found), skipping the BH...")
     i1, i2 = ("x", "y") if plane == "xy" else ("y", "z")
 
     # Set up the figure.
@@ -551,9 +527,12 @@ class RHINE:
     ani.save(out_path, writer=writer, progress_callback=lambda i, n: pbar.update(1))
     pbar.close()
     plt.close(fig)
-    print(f"$ Saved slice movie to {out_path}...")
+    print(f"  {_style('$', _DIM)} Saved slice movie to {_style(out_path, _CYAN)}...")
 
 
+# =============================================================
+# Main.
+# =============================================================
 if __name__ == "__main__":
   p = argparse.ArgumentParser(description="Analyze AthenaK transition EOS + RHINE runs.")
   p.add_argument("simpath", help="simulation folder (holding the output-XXXX segments)")

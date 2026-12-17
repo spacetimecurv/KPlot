@@ -1,12 +1,21 @@
 """Utility for handling batchtools segments."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Import necessary standard libaries.
 import re
 from pathlib import Path
 from collections import defaultdict
 from collections.abc import Callable
-from itertools import chain
 
+# KPlot utility.
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
+
+
+# =============================================================
+# Helpers.
+# =============================================================
 # Define a function that splits headers.
 def split_header(lines: list[str]) -> tuple[list[str], list[str]]:
   """
@@ -23,6 +32,10 @@ def split_header(lines: list[str]) -> tuple[list[str], list[str]]:
 
   return header, data
 
+
+# =============================================================
+# BatchMerger class.
+# =============================================================
 # Define the batch merge class.
 class BatchMerger:
   """
@@ -108,7 +121,7 @@ class BatchMerger:
       content.extend(data)
 
       out_path.write_text("".join(content))
-      print(f"Wrote {out_path}")
+      print(f"  {_style('$', _DIM)} Wrote {_style(out_path, _CYAN)}...")
 
 
   def merge_auto(self, history: bool = True, horizon: bool = True, tracker: bool = True,
@@ -153,6 +166,9 @@ class BatchMerger:
                  output_dir=output_dir, input_dir=input_dir)
 
 
+# =============================================================
+# BatchOverlap class.
+# =============================================================
 class BatchOverlap:
   """
   A class to remove overlapping data from crashed segments.
@@ -318,7 +334,7 @@ class BatchOverlap:
     snapshots = self.stale_snapshots()
     lines = self.stale_lines()
     if not snapshots and not lines:
-      print("No overlap found.")
+      print(f"  {_style('$', _DIM)} No overlap found!")
       return
 
     for segment in self.segments:
@@ -326,14 +342,14 @@ class BatchOverlap:
         files = [f for f in snapshots.get(segment, []) if f.parent.name == sub]
         if files:
           stems = sorted({self.snapshot_regex.match(f.name)["stem"] for f in files})
-          print(f"{segment.name}/{sub}: {len(files)} stale files in {len(stems)} outputs")
+          print(f"  {_style('$', _DIM)} {_style(segment.name, _BOLD)}/{_style(sub, _BOLD)}: {_style(len(files), _BOLD)} stale files in {_style(len(stems), _BOLD)} outputs")
           for stem in stems:
             idx = sorted(int(self.snapshot_regex.match(f.name)["index"]) for f in files
                          if self.snapshot_regex.match(f.name)["stem"] == stem)
-            print(f"  {stem}: {idx[0]:05d}-{idx[-1]:05d}")
+            print(f"  {_style('$', _DIM)} {_style(stem, _BOLD)}: {idx[0]:05d}-{idx[-1]:05d}")
       for (seg, name), (kept, removed) in lines.items():
         if seg == segment:
-          print(f"{segment.name}/{name}: {len(removed)} stale of {len(kept) + len(removed)} lines")
+          print(f"  {_style('$', _DIM)} {_style(segment.name, _BOLD)}/{_style(name, _BOLD)}: {_style(len(removed), _BOLD)} stale of {_style(len(kept) + len(removed), _BOLD)} lines")
 
 
   def clean(self, dry_run: bool = True) -> None:
@@ -348,7 +364,7 @@ class BatchOverlap:
     """
     self.report()
     if dry_run:
-      print("Dry run, nothing changed. Use clean(dry_run=False) to apply.")
+      print(f"  {_style('$', _DIM)} Dry run, nothing changed. Use clean(dry_run=False) to apply.")
       return
 
     for segment, files in self.stale_snapshots().items():
@@ -364,4 +380,4 @@ class BatchOverlap:
         f.write("".join(removed))
       (segment / name).write_text("".join(kept))
 
-    print(f"Moved stale data to {self.overlap_dir}")
+    print(f"  {_style('$', _DIM)} Moved stale data to {_style(self.overlap_dir, _CYAN)}")

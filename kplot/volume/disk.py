@@ -71,6 +71,9 @@ The written scalars are:
   Ye_pct, s_pct, T_pct, R_pct - weighted 5/25/50/75/95 percentiles of Ye, entropy, temperature, and cylindrical radius
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import argparse
 import json
@@ -80,8 +83,9 @@ import os
 import numpy as np
 
 # AthenaK utility.
-from kplot.system.units import CGS
-from kplot.utils.bin3d import load_horizon, load_tracker, tracker_center
+from kplot.system.horizon import HorizonFinder
+from kplot.system.tracker import Tracker
+from kplot.utils.bin3d import tracker_center
 from kplot.utils.catalog import GAUGE, HYDRO, MAGNETIC, METRIC, dump_dirs, find, scan
 from kplot.utils.constants import RHO_UNIT, B_UNIT, MEV, CLIGHT_CGS, MSUN_CGS, L_UNIT, \
                                   KM, JSPEC_UNIT, T_UNIT, P_UNIT, J_UNIT
@@ -89,12 +93,14 @@ from kplot.utils.eos import EOSTable
 from kplot.utils.memory import peak_rss_gb, reset_peak_rss
 from kplot.utils.parallel import default_workers, pool_map
 from kplot.volume.cells import read_cells
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
 FIELDS = HYDRO + MAGNETIC + METRIC + GAUGE
 
-# ======================================================================
-# MULTIPROCESS WORKER
-# ======================================================================
+
+# =============================================================
+# Multiprocess worker.
+# =============================================================
 # Per-worker state.
 _W_EOS     = None
 _W_TRACKER = None
@@ -107,8 +113,8 @@ def _init_disk_worker(eos: EOSTable, tracker: dict | None, horizon: dict | None)
 
   Parameters:
   eos (EOSTable): EOS table.
-  tracker (dict): Tracker data from load_tracker, or None.
-  horizon (dict): Horizon data from load_horizon, or None.
+  tracker (dict): Tracker data of one object, or None.
+  horizon (dict): Horizon data from HorizonFinder, or None.
 
   Returns:
   None.
@@ -138,9 +144,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   snapshot = snap.tag
   if print_memory: reset_peak_rss()
 
-  # ======================================================================
-  # CELLS
-  # ======================================================================
+
+  # =============================================================
+  # Cells.
+  # =============================================================
   cells = read_cells(snap, None if rho_keep is None else rho_keep / RHO_UNIT)
   time, grid, origin = cells.time, cells.grid, cells.origin
   x, y, z, dV, dz, h_cell = cells.x, cells.y, cells.z, cells.dV, cells.dz, cells.h
@@ -166,14 +173,15 @@ def _process_snapshot_disk(args: tuple) -> None:
   if _W_HORIZON is not None:
     horizon     = _W_HORIZON
     horizon_idx = np.argmin(np.abs(horizon["time"] - time))
-    r_ah  = horizon["radius"][horizon_idx]
+    r_ah  = horizon["meanradius"][horizon_idx]
 
   r_exclude = r_exclude if r_exclude is not None else (
               r_ah if np.isfinite(r_ah) else 0.0)
 
-  # ======================================================================
-  # METRIC
-  # ======================================================================
+
+  # =============================================================
+  # Metric.
+  # =============================================================
   # Compute the volume factor.
   sqrtg = np.sqrt(gxx * gyy * gzz +
               2 * gxy * gxz * gyz -
@@ -181,9 +189,10 @@ def _process_snapshot_disk(args: tuple) -> None:
                   gyy * gxz * gxz -
                   gzz * gxy * gxy)
 
-  # ======================================================================
-  # KINEMATICS
-  # ======================================================================
+
+  # =============================================================
+  # Kinematics.
+  # =============================================================
   # W and ut_d for bound vs. unbound.
   W = np.sqrt(1.0 + (gxx * velx * velx + 2.0 * gxy * velx * vely +
                       2.0 * gxz * velx * velz + gyy * vely * vely +
@@ -212,9 +221,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   vcy = (alpha * vely / W - betay).astype(np.float32)
   vcz = (alpha * velz / W - betaz).astype(np.float32)
 
-  # ======================================================================
-  # MAGNETIC FIELD
-  # ======================================================================
+
+  # =============================================================
+  # Magnetic field.
+  # =============================================================
   # bcc is the densitized Eulerian field: B^i = bcc^i / sqrt(gamma).
   Bx /= sqrtg
   By /= sqrtg
@@ -259,9 +269,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   del alpha, betax, betay, betaz, gxx, gxy, gxz, \
       gyy, gyz, gzz, bt_u, bx_u, by_u, bz_u # Free up memory.
 
-  # ======================================================================
-  # EOS
-  # ======================================================================
+
+  # =============================================================
+  # EOS.
+  # =============================================================
   tab      = _W_EOS
   rho_cgs  = rho * RHO_UNIT
   mb_g     = tab.mb * MEV / CLIGHT_CGS**2
@@ -288,9 +299,10 @@ def _process_snapshot_disk(args: tuple) -> None:
 
   del eosvals, nb, rho_cgs, log_nb, ye_clip, log_temp # Free up memory.
 
-  # ======================================================================
-  # GEOMETRY RELATIVE TO BH/NS
-  # ======================================================================
+
+  # =============================================================
+  # Geometry relative to BH/NS.
+  # =============================================================
   xg = x - center[0]
   yg = y - center[1]
   zg = z - center[2]
@@ -298,9 +310,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   Rcyl = np.hypot(xg, yg)
   rsph = np.sqrt(xg * xg + yg * yg + zg * zg)
 
-  # ======================================================================
-  # MASS, ANGULAR MOMENTUM
-  # ======================================================================
+
+  # =============================================================
+  # Mass, angular momentum.
+  # =============================================================
   # Compute the conserved rest mass.
   dM = rho * W * sqrtg * dV
 
@@ -339,9 +352,10 @@ def _process_snapshot_disk(args: tuple) -> None:
     v_rad = ((xg * vcx + yg * vcy) / Rsafe).astype(np.float32)
   del vcy, u_phi, Rsafe # Free up memory.
 
-  # ======================================================================
-  # MASKS
-  # ======================================================================
+
+  # =============================================================
+  # Masks.
+  # =============================================================
   # Criteria:
   # - if BH is present, be outside
   # - has to be bound material, i.e. not fulfilling geodesic/Bernoulli crit.
@@ -360,9 +374,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   if r_disk_max is not None:
     disk &= Rcyl < r_disk_max
 
-  # ======================================================================
-  # ANISOTROPIC STRESS
-  # ======================================================================
+
+  # =============================================================
+  # Anisotropic stress.
+  # =============================================================
   # Hayashi et al. (2023, arXiv:2211.07158), Eqs. (13)-(14), with uh_i = u_i minus its
   # azimuthal mean in (R, z/R) bins instead of the local time average.
   with np.errstate(divide="ignore", invalid="ignore"):
@@ -409,9 +424,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   del comps, ui, uj, bi, bj, rhoh, Pinv, duR, duP, duz, dux, duy, \
       bR_d, bP_d, bx_d, by_d # Free up memory.
 
-  # ======================================================================
-  # PARKER INSTABILITY
-  # ======================================================================
+
+  # =============================================================
+  # Parker instability.
+  # =============================================================
   # Two local criteria, both unstable for < 0 (documentation/parker/parker.md),
   # with derivatives along n = sign(z) z_hat (parker_dir = z, away from the
   # midplane) or n = r_hat from the BH (parker_dir = r, as in Jiang et al. 2025):
@@ -428,6 +444,7 @@ def _process_snapshot_disk(args: tuple) -> None:
     n_comp = (("x", xg * rinv), ("y", yg * rinv), ("z", zg * rinv))
     del rinv
   n_axes = "".join(a for a, _ in n_comp)
+
 
   def d_dn(q: np.ndarray) -> np.ndarray:
     """
@@ -525,9 +542,9 @@ def _process_snapshot_disk(args: tuple) -> None:
       fp.write(",".join(f"{np.asarray(parker_prof[k])[b]:.8e}" for k in keys) + "\n")
 
 
-  # ======================================================================
-  # MRI ANALYSIS
-  # ======================================================================
+  # =============================================================
+  # MRI analysis.
+  # =============================================================
   # Quality factors Q_i = lambda_MRI,i / dx_i with lambda_MRI,i = 2 pi |v_A,i| / Omega
   # (Hawley, Guan & Krolik 2011, Secs. 3.1-3.2). On the Cartesian grid the cell width
   # along phi is taken as dz (cubic cells). Q_tot uses the full comoving field
@@ -596,9 +613,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   qv = None # Loop variable, still references Q_tot[mri].
   del b_phi, wq # Free up memory.
 
-  # ======================================================================
-  # INTEGRALS
-  # ======================================================================
+
+  # =============================================================
+  # Integrals.
+  # =============================================================
   def integrate(mask: np.ndarray) -> dict:
     """
     Volume-integrated quantities of the cells in mask.
@@ -737,6 +755,7 @@ def _process_snapshot_disk(args: tuple) -> None:
 
   M_disk = res_disk["M_MSUN_CGS"]
 
+
   def jrho_hist(mask: np.ndarray, yvals: np.ndarray, ybins: np.ndarray) -> np.ndarray:
     """
     Mass-weighted 2D histogram of density against yvals.
@@ -785,9 +804,10 @@ def _process_snapshot_disk(args: tuple) -> None:
   m_inside_bh  = float(dM[~outside_bh].sum())
   m_remnant    = float(dM[dense & outside_bh & ~not_remnant].sum())
 
-  # ======================================================================
-  # RADIAL PROFILES
-  # ======================================================================
+
+  # =============================================================
+  # Radial profiles.
+  # =============================================================
   rmin_prof = max(r_exclude, 1.0)
   edges     = np.geomspace(rmin_prof, rmax, nbins + 1)
   idx       = np.digitize(Rcyl[disk], edges) - 1
@@ -799,6 +819,7 @@ def _process_snapshot_disk(args: tuple) -> None:
             "R_mid": np.sqrt(edges[:-1] * edges[1:])}
   counts = np.bincount(idx, minlength=nbins)
   mass   = np.bincount(idx, weights=wd, minlength=nbins)
+
 
   def wprof(q: np.ndarray) -> np.ndarray:
     """
@@ -813,6 +834,7 @@ def _process_snapshot_disk(args: tuple) -> None:
     s = np.bincount(idx, weights=wd * q[disk][valid], minlength=nbins)
     with np.errstate(invalid="ignore", divide="ignore"):
       return np.where(mass > 0, s / mass, np.nan)
+
 
   zmean = wprof(zg)
   zsq   = wprof(zg**2)
@@ -842,6 +864,8 @@ def _process_snapshot_disk(args: tuple) -> None:
   # Field geometry per R bin (same weights as in integrate()).
   wB_d = (0.5 * sqrtg * dV)[disk][valid]
   del sqrtg, dV # Free up memory.
+
+
   def bsum(q: np.ndarray) -> np.ndarray:
     """
     Binned radial sum of q weighted with the disk cell volume.
@@ -853,6 +877,8 @@ def _process_snapshot_disk(args: tuple) -> None:
     The sum per radial bin.
     """
     return np.bincount(idx, weights=wB_d * q[disk][valid], minlength=nbins)
+
+  
   E_R_p, E_phi_p, E_z_p = bsum(B_RR), bsum(B_PP), bsum(B_ZZ)
   S_p                   = bsum(B_RP)
   del B_RP # Free up memory.
@@ -913,9 +939,10 @@ def _process_snapshot_disk(args: tuple) -> None:
     **A_prof,
   })
 
-  # ======================================================================
-  # HISTOGRAMS
-  # ======================================================================
+
+  # =============================================================
+  # Histograms.
+  # =============================================================
   wd_all = dM[disk]
   hists = {}
   hist_specs = [("Ye", ye[disk], np.linspace(0.0, 0.6, 61)),
@@ -928,9 +955,10 @@ def _process_snapshot_disk(args: tuple) -> None:
     hh, ee = np.histogram(q, bins=bins, weights=wd_all)
     hists[name] = (ee, hh)
 
-  # ======================================================================
-  # OUTPUT
-  # ======================================================================
+
+  # =============================================================
+  # Outputs.
+  # =============================================================
   scalars = {
     "time_code": time, "time_ms": time * T_UNIT * 1e3,
     "center": center.tolist(), "r_ah": r_ah, "r_exclude": r_exclude,
@@ -969,7 +997,7 @@ def _process_snapshot_disk(args: tuple) -> None:
   os.replace(path + ".tmp", path)
 
   if print_memory:
-    print(f"$ [pid {os.getpid()}] {snapshot}: {len(rho)}/{ncells_total} cells kept, "
+    print(f"{_style('$', _DIM)} [pid {os.getpid()}] {_style(snapshot, _BOLD)}: {len(rho)}/{ncells_total} cells kept, "
           f"peak RSS {peak_rss_gb():.2f} GB", flush=True)
 
 
@@ -986,9 +1014,10 @@ def scalars_path(outdir: str, snapshot: str) -> str:
   """
   return os.path.join(outdir, "scalars", f"disk_scalars_{snapshot}.json")
 
-# ======================================================================
-# CONSTANTS AND CONVERSIONS
-# ======================================================================
+
+# =============================================================
+# Constants and conversions.
+# =============================================================
 JRHO_XBINS     = np.geomspace(1.0e7, 1.0e13, 60)
 JRHO_YBINS_TOP = np.geomspace(1.0e20, 1.0e31, 60)
 JRHO_YBINS_BOT = np.linspace(0.0, 20.0, 60)
@@ -1007,9 +1036,9 @@ ANISO_NZ      = 40    # z/R bins in [-1, 1] of the azimuthal mean velocity
 MEV_PER_FM3_TO_CGS = MEV * 1.0e39 # erg/cm^3 per MeV/fm^3
 
 
-# ======================================================================
-# WEIGHTED STATISTICS HELPER
-# ======================================================================
+# =============================================================
+# Weighted statistics helpers.
+# =============================================================
 def wmean(x: np.ndarray, w: np.ndarray) -> float:
   """
   Weighted mean of x.
@@ -1106,6 +1135,9 @@ def wpercentile(x: np.ndarray, w: np.ndarray, q: float | list[float]) -> np.ndar
   return np.interp(np.asarray(q, dtype=float) / 100.0, cdf, xs)
 
 
+# =============================================================
+# Analyze.
+# =============================================================
 def analyze(args: argparse.Namespace) -> None:
   """
   Run the disk analysis over every snapshot under simpath.
@@ -1169,21 +1201,21 @@ def analyze(args: argparse.Namespace) -> None:
   if not args.overwrite:
     done = [s for s in snaps if os.path.exists(scalars_path(args.outdir, s.tag))]
     if done:
-      print(f"$ Skipping {len(done)} snapshots already in {args.outdir} (--overwrite to redo)")
+      print(f"{_style('$', _DIM)} Skipping {_style(len(done), _BOLD)} snapshots already in {_style(args.outdir, _CYAN)} (--overwrite to redo)")
       snaps = [s for s in snaps if s not in done]
     if not snaps:
-      print("$ Nothing left to do.")
+      print(f"{_style('$', _DIM)} Nothing left to do.")
       return
 
   # Load the EOS and tracker/horizon files.
   eos       = EOSTable(args.eos_table)
   if args.tracker is not None:
-    tracker   = load_tracker(args.tracker)
+    tracker   = Tracker.from_file(args.tracker).tracker_data[0]
   else:
     tracker   = None
 
   if args.horizon is not None:
-    horizon   = load_horizon(args.horizon)
+    horizon   = HorizonFinder.from_file(args.horizon).horizon_data
   else:
     horizon   = None
 
@@ -1200,7 +1232,7 @@ def analyze(args: argparse.Namespace) -> None:
                   args.parker_rmax if args.parker_rmax is not None else args.rmax,
                   args.parker_smooth, args.vprof_R, args.outdir, args.print_memory)
                  for snap in snaps]
-  print(f"$ Processing {len(worker_args)} snapshots with n_worker={n_workers}...")
+  print(f"{_style('$', _DIM)} Processing {_style(len(worker_args), _BOLD)} snapshots with n_worker={_style(n_workers, _BOLD)}...")
 
   # Make directories.
   os.makedirs(os.path.join(args.outdir, "scalars"), exist_ok=True)
@@ -1214,15 +1246,13 @@ def analyze(args: argparse.Namespace) -> None:
   pool_map(_process_snapshot_disk, worker_args, n_workers,
            initializer=_init_disk_worker, initargs=init_args, progress=True)
 
-# ----------------------------------------------------------------------------------
-# Main
-# ----------------------------------------------------------------------------------
-def main(argv: list[str] | None = None) -> None:
+
+# =============================================================
+# Main.
+# =============================================================
+def main() -> None:
   """
   Command-line entry point of the disk analysis.
-
-  Parameters:
-  argv (list[str]): Command-line arguments (default: sys.argv).
 
   Returns:
   None.

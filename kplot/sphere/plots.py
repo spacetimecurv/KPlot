@@ -12,11 +12,16 @@ Command line:
     kplot-sphere-plot --output-dir DIR --t-merger T [--radius 300] [--from-merger]
 """
 
+# =============================================================
+# Modules.
+# =============================================================
+# Built-in libraries.
 import argparse
 import os
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 
+# Third-party libraries.
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -24,16 +29,19 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import Colormap, Normalize
 from matplotlib.ticker import MultipleLocator
 
-# Set explicitly rather than inherited, so the figures do not depend on which
-# other kplot module happened to be imported first.  Every label below renders
-# under mathtext, so a LaTeX install is not required.
 matplotlib.rcParams["text.usetex"] = False
 
-from ..utils.constants import CODE_POWER_CGS, MSUN_TO_MS
+# KPlot utility.
+from kplot.utils.constants import CODE_POWER_CGS, MSUN_TO_MS
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
+
 
 YE_AVG_RATE_FLOOR = 1e-3
 
 
+# =============================================================
+# Helpers.
+# =============================================================
 def cumulative(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
   """
   Cumulative trapezoidal integral of a rate.
@@ -156,9 +164,12 @@ def _render_poynting_frame(task: tuple[int, float]) -> None:
   fig.tight_layout()
   fig.savefig('%s/poynt_sphere_%05d.png' % (d['odir'], int(i / d['stride'])), dpi=150)
   plt.close(fig)
-  print(f"Processed Poynting frame: {i}")
+  print(f"  {_style('$', _DIM)} Processed Poynting frame: {_style(i, _BOLD)}")
 
 
+# =============================================================
+# Ejecta.
+# =============================================================
 def plot_ejecta(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: float,
                 poynting: bool, ye_evo: bool, ye_theta_evo: bool, nprocs: int = 1,
                 vinf_evo: bool = False, vinf_theta_evo: bool = False) -> None:
@@ -268,33 +279,33 @@ def plot_ejecta(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: flo
   fig.tight_layout()
   out = os.path.join(adir, 'fig_ejecta.png')
   fig.savefig(out, dpi=150, bbox_inches='tight')
-  print(f'Saved {out}')
+  print(f'  {_style("$", _DIM)} Saved {_style(out, _CYAN)}')
 
   # Check whether per-iteration output present.
   if ye_evo:
     if os.path.exists(os.path.join(adir, 'iteration')):
-      print("Per-iteration output found. Making Ye plots...")
+      print(f"  {_style('$', _DIM)} Per-iteration output found. Making Ye plots...")
       plot_ye_evolution(adir, t_ms, radius)
     else:
-      print("Skipping per-iteration output; not found.")
+      print(f"  {_style('$', _DIM)} Skipping per-iteration output; not found.")
 
   # Poynting flux
   if poynting:
-    print("Processing Poynting flux...")
+    print(f"  {_style('$', _DIM)} Processing Poynting flux...")
     plot_poynting(adir, t_ms, radius, nprocs)
 
   # Ye-Theta histogram
   if ye_theta_evo:
-    print("Processing Ye-theta evolution...")
+    print(f"  {_style('$', _DIM)} Processing Ye-theta evolution...")
     plot_ye_theta(adir, radius, Ye_centers, Thet_centers, Ye_theta_Ber, Ye_theta_geo)
     plot_ye_theta_evolution(adir, radius, Ye_centers, Thet_centers, t_ms)
 
   # v_inf evolution and v_inf - theta histograms
   if vinf_evo:
-    print("Processing v_inf evolution...")
+    print(f"  {_style('$', _DIM)} Processing v_inf evolution...")
     plot_vinf_evolution(adir, t_ms, radius)
   if vinf_theta_evo:
-    print("Processing v_inf-theta evolution...")
+    print(f"  {_style('$', _DIM)} Processing v_inf-theta evolution...")
     v_centers = load('vinf_centers.txt')
     plot_quantity_theta(adir, radius, v_centers, Thet_centers,
                         np.load(os.path.join(adir, 'Mej_vinf_theta_Ber.npy')),
@@ -306,6 +317,9 @@ def plot_ejecta(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: flo
                                   cbar_label=RATE_CBAR_LABEL)
 
 
+# =============================================================
+# Poynting.
+# =============================================================
 def plot_poynting(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: float,
                   nprocs: int = 1) -> None:
   """
@@ -321,7 +335,6 @@ def plot_poynting(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: f
   None.
   """
   from matplotlib.colors import LinearSegmentedColormap, SymLogNorm
-  from mpl_toolkits.mplot3d import Axes3D
 
   # Read in the files
   flux     = np.loadtxt(os.path.join(adir, 'poynt_flux.txt'))
@@ -502,7 +515,7 @@ def plot_quantity_theta(adir: str, radius: float, x_centers: np.ndarray,
 
   vmax = max(H_Ber.max(), H_geo.max())
   if vmax <= 0:
-    print(f'  Empty histogram; skipping {out_name}.')
+    print(f'  {_style("$", _DIM)} Empty histogram; skipping {_style(out_name, _BOLD)}.')
     return
   fig = _theta_map_pair(H_Ber, H_geo, x_centers, thet_centers,
                         LogNorm(vmin=vmax / 1e5, vmax=vmax), xlabel, xlim,
@@ -511,7 +524,7 @@ def plot_quantity_theta(adir: str, radius: float, x_centers: np.ndarray,
   out = os.path.join(adir, out_name)
   fig.savefig(out, dpi=150, bbox_inches='tight')
   plt.close(fig)
-  print(f'Saved {out}')
+  print(f'  {_style("$", _DIM)} Saved {_style(out, _CYAN)}')
 
 
 def plot_quantity_theta_evolution(adir: str, radius: float, x_centers: np.ndarray,
@@ -544,7 +557,7 @@ def plot_quantity_theta_evolution(adir: str, radius: float, x_centers: np.ndarra
 
   idir = os.path.join(adir, 'iteration', subdir)
   if not os.path.isdir(idir):
-    print(f'  {idir} not found; skipping.')
+    print(f'  {_style("$", _DIM)} {_style(idir, _CYAN)} not found; skipping.')
     return
 
   # Filenames look like <name>_<crit>_<time>.npy.
@@ -558,20 +571,20 @@ def plot_quantity_theta_evolution(adir: str, radius: float, x_centers: np.ndarra
     per_crit[stem[-2]][int(stem[-1])] = f
   times = sorted(set(per_crit['Ber']) & set(per_crit['geo']))
   if not times:
-    print(f'  No per-iteration histograms in {idir}.')
+    print(f'  {_style("$", _DIM)} No per-iteration histograms in {_style(idir, _CYAN)}.')
     return
 
   data = {c: [np.load(os.path.join(idir, per_crit[c][t])) * scale for t in times]
           for c in per_crit}
   vmax = max(max(h.max() for h in data[c]) for c in data)
   if vmax <= 0:
-    print('  All per-iteration histograms are empty; skipping.')
+    print(f'  {_style("$", _DIM)} All per-iteration histograms are empty; skipping.')
     return
   norm = LogNorm(vmin=vmax / 1e5, vmax=vmax)
 
   for i, time in enumerate(times):
     if i % 100 == 0:
-      print(f'Frame {i} / {len(times)} complete...')
+      print(f'  {_style("$", _DIM)} Frame {_style(i, _BOLD)} / {_style(len(times), _BOLD)} complete...')
     fig = _theta_map_pair(data['Ber'][i], data['geo'][i], x_centers, thet_centers,
                           norm, xlabel, xlim, cbar_label)
     fig.suptitle(f"$T - T_{{merger}}$ = {t_ms(time):.2f}ms")
@@ -663,7 +676,7 @@ def plot_quantity_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray],
   """
   idir = os.path.join(adir, 'iteration', subdir)
   if not os.path.isdir(idir):
-    print(f'  {idir} not found; skipping.')
+    print(f'  {_style("$", _DIM)} {_style(idir, _CYAN)} not found; skipping.')
     return
 
   # Group the per-iteration files by ejecta criterion, sorted in time.
@@ -677,7 +690,7 @@ def plot_quantity_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray],
     per_crit.setdefault(criterion, []).append((time, fname))
 
   if not per_crit:
-    print("  No per-iteration histograms to plot.")
+    print(f"  {_style('$', _DIM)} No per-iteration histograms to plot.")
     return
 
   labels = {'geo': 'Geodesic', 'Ber': 'Bernoulli'}
@@ -698,7 +711,7 @@ def plot_quantity_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray],
     vmax = max(vmax, values.max())
 
   if vmax <= 0:
-    print("  All per-iteration histograms are empty; skipping.")
+    print(f"  {_style('$', _DIM)} All per-iteration histograms are empty; skipping.")
     return
 
   from matplotlib.colors import LogNorm
@@ -733,7 +746,7 @@ def plot_quantity_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray],
   out = os.path.join(adir, out_name)
   fig.savefig(out, dpi=150, bbox_inches='tight')
   plt.close(fig)
-  print(f'Saved {out}')
+  print(f'  {_style("$", _DIM)} Saved {_style(out, _CYAN)}')
 
 
 def plot_ye_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], radius: float) -> None:
@@ -772,6 +785,9 @@ def plot_vinf_evolution(adir: str, t_ms: Callable[[np.ndarray], np.ndarray],
                           cbar_label=RATE_CBAR_LABEL)
 
 
+# =============================================================
+# Neutrinos.
+# =============================================================
 def plot_neutrino(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], t_merger_ms: float,
                   nu_xlabel: str, nu_xlim: dict, radius: float) -> None:
   """
@@ -838,9 +854,12 @@ def plot_neutrino(adir: str, t_ms: Callable[[np.ndarray], np.ndarray], t_merger_
   fig.tight_layout()
   out = os.path.join(adir, 'fig_neutrino.png')
   fig.savefig(out, dpi=150, bbox_inches='tight')
-  print(f'Saved {out}')
+  print(f'  {_style("$", _DIM)} Saved {_style(out, _CYAN)}')
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the sphere plots.

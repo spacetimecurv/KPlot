@@ -10,8 +10,8 @@ A automated pipeline lives in ``scripts/sphere/run_analysis.sh``.
 import importlib
 from types import ModuleType
 
-__all__ = ["accretion", "butterfly", "comparison", "ejecta", "mad", "mergertime", "neutrinos",
-           "penrose", "plots", "poynting"]
+__all__ = ["butterfly", "comparison", "ejecta", "mad", "neutrinos", "penrose",
+           "plots", "poynting"]
 
 
 def __getattr__(name: str) -> ModuleType:

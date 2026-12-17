@@ -1,5 +1,8 @@
 """Some MeshBlock utility targeted for AthenaK."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import itertools
 from pathlib import Path
@@ -10,7 +13,12 @@ import numpy as np
 # KPlot utility.
 from kplot.system.parfile import Parfile
 from kplot.system.tracker import Tracker, RefineTracker
+from kplot.utils.style import _style, _DIM, _BOLD
 
+
+# =============================================================
+# MeshBlock class.
+# =============================================================
 # Define the MeshBlock class.
 class MeshBlock:
   """
@@ -27,6 +35,7 @@ class MeshBlock:
     """
     if parfile_path is not None:
       self.parfile = Parfile(parfile_path)
+
 
   # Plot 2D slice of current mesh, color-code is physical level.
   def plot_mesh(self, time: float | None = None, tracker_path: str | None = None,
@@ -146,6 +155,7 @@ class MeshBlock:
     else:
       plt.show()
 
+
   # Refinement function that predicts number of MeshBlocks based on
   # refinement criterion (wrapper).
   def predict_meshblocks(self, mode: str = "disk", **refargs) -> None:
@@ -169,6 +179,7 @@ class MeshBlock:
     else:
       raise SystemExit(f"$ Choices are {choices}...")
 
+
   # Disk refinement function.
   def __predict_meshblocks_disk(self, **kwargs) -> None:
     """
@@ -190,7 +201,7 @@ class MeshBlock:
     Returns:
     None.
     """
-    print("\nPredicting MeshBlocks after disk refinement R < rmax & |z| < zmax...")
+    print(f"\n{_style('Predicting MeshBlocks after disk refinement R < rmax & |z| < zmax', _BOLD)}...")
     # Arguments needed for the prediction.
     pf = self.parfile
     args = ["disk-time", "disk-reflevel", "disk-rmax", "disk-zmax",
@@ -224,7 +235,7 @@ class MeshBlock:
       c = tracker.tracker_pos(ico, float(kwargs["disk-time"]))
       regions.append(RefineTracker(c, pf.get('z4c', f'co_{ico}_radius'),
                                       pf.get('z4c', f'co_{ico}_reflevel', typ=int)))
-      print(f"$ Tracker {ico}: pos=({c[0]:.2f}, {c[1]:.2f}, {c[2]:.2f}) "
+      print(f"  {_style('$', _DIM)} Tracker {_style(ico, _BOLD)}: pos=({c[0]:.2f}, {c[1]:.2f}, {c[2]:.2f}) "
             f"| r = {regions[-1].r} | level = {regions[-1].level}")
     for nr in range(16):
       if f'radius_{nr}_rad' not in pf.parfile_dict.get('z4c_amr', {}):
@@ -246,14 +257,14 @@ class MeshBlock:
            pf.get('z4c_amr', 'disk_tracker', 0, int)
       c = tracker.tracker_pos(it, kwargs["disk-time"]) if it >= 0 else np.zeros(3)
       regions.append(RefineDisk(c, rmax, zmax, dl))
-      print(f"$ Disk: level = {dl} ({dx_m / 2**dl:.0f} m) | R < {rmax} | |z| < {zmax} around tracker {it}")
+      print(f"  {_style('$', _DIM)} Disk: level = {dl} ({dx_m / 2**dl:.0f} m) | R < {rmax} | |z| < {zmax} around tracker {it}")
 
     # Build the octree.
     leaves = self.build_octree(regions, xmin, xmax, nroot, maxlev)
     levs = np.bincount([L for L, *_ in leaves], minlength = maxlev + 1)
-    print(f"\n$ Total MeshBlocks (before refinement) = {len(leaves_pre)}")
-    print(f"$ Total MeshBlocks (after refinement) = {len(leaves)}")
-    print("$ Tree:")
+    print(f"\n  {_style('$', _DIM)} Total MeshBlocks (before refinement) = {_style(len(leaves_pre), _BOLD)}")
+    print(f"  {_style('$', _DIM)} Total MeshBlocks (after refinement) = {_style(len(leaves), _BOLD)}")
+    print(f"  {_style('$', _DIM)} Tree:")
     for L, n in enumerate(levs):
       if n:
         print(f"    level {L:2d} ({dx_m/2**L:7.0f} m): {n}")
@@ -261,8 +272,9 @@ class MeshBlock:
     if all(k in kwargs for k in ("nodes", "gpus-per-node")):
       nr = kwargs["nodes"] * kwargs["gpus-per-node"]
       lim = pf.get('mesh_refinement', 'max_nmb_per_rank', 0, int)
-      print(f"\n{nr} ranks -> {len(leaves)/nr:.1f} blocks/rank"
+      print(f"\n  {_style('$', _DIM)} {_style(nr, _BOLD)} ranks -> {len(leaves)/nr:.1f} blocks/rank"
             + (f" (max_nmb_per_rank = {lim})" if lim else ""))
+
 
   # Function that builds an octree.
   @staticmethod
@@ -377,6 +389,9 @@ class MeshBlock:
         leaves.update(children(*key))
 
 
+# =============================================================
+# OriginRadius class.
+# =============================================================
 # Define OriginRadius class.
 class OriginRadius:
   """
@@ -392,6 +407,7 @@ class OriginRadius:
     level (int): Tracker 'reflevel'.
     """
     self.r, self.level = r, level
+
 
   # Whether a cell is a distance from the origin below the tracker radius.
   def hits(self, lo: np.ndarray, hi: np.ndarray) -> bool:
@@ -410,6 +426,9 @@ class OriginRadius:
     return np.min(np.sum(corners**2, axis=1)) < self.r**2
 
 
+# =============================================================
+# RefineDisk class.
+# =============================================================
 # Define Disk class.
 class RefineDisk:
     """
@@ -428,6 +447,7 @@ class RefineDisk:
       """
       self.c, self.rmax, self.zmax, self.level = np.asarray(c, float), rmax, zmax, level
 
+
     # Whether a MeshBlock with bounds will be refined by disk refinement criterion.
     def hits(self, lo: np.ndarray, hi: np.ndarray) -> bool:
       """
@@ -445,7 +465,9 @@ class RefineDisk:
       return p[0]**2 + p[1]**2 < self.rmax**2 and abs(p[2]) < self.zmax
 
 
-
+# =============================================================
+# RefineBox class.
+# =============================================================
 class RefineBox:
   """
   Static refinement region from a <refined_region*> block of the parfile.
@@ -460,6 +482,7 @@ class RefineBox:
     level (int): Physical refinement level of the region.
     """
     self.lo, self.hi, self.level = np.asarray(lo, float), np.asarray(hi, float), level
+
 
   def hits(self, lo: np.ndarray, hi: np.ndarray) -> bool:
     """

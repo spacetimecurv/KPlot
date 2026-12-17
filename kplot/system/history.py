@@ -16,9 +16,10 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 
 # KPlot utility.
-from kplot.utils.catalog import load_file_segments
+from kplot.utils.catalog import load_file, load_file_segments
 from kplot.utils.constants import MSUN_TO_MS
 from kplot.utils.plotting import COLORS, STYLE
+from kplot.utils.style import _style, _DIM, _CYAN, _BOLD
 
 
 # =============================================================
@@ -68,7 +69,7 @@ class History:
 
   def __init__(self, simpath: str, jobname: str, 
                kind: str, batchtools: bool = True,
-               raw: bool = False) -> None:
+               raw: bool = False, path: str | Path | None = None) -> None:
     """
     Initialize the History class with path to the history output file.
 
@@ -79,7 +80,9 @@ class History:
     batchtools (bool): Whether batchtools segments are present.
     raw        (bool): If True, do not prune file to remove stale data from
                        previous runs.
+    path        (str): Explicit history file (overrides the segments).
     """
+    self.path         = path
     self.batchtools   = batchtools
     self.simpath      = simpath
     self.jobname      = jobname
@@ -89,6 +92,24 @@ class History:
 
     # Load the history data.
     self.load_history_data(raw)
+
+
+  @classmethod
+  def from_file(cls, path: str | Path, raw: bool = False) -> "History":
+    """
+    Create a History from one <job>.<kind>.hst file.
+
+    Parameters:
+    path (str): Path to the history file.
+    raw (bool): If True, do not prune file to remove stale data from
+                previous runs.
+
+    Returns:
+    The History holding the data of this file.
+    """
+    path = Path(path)
+    jobname, _, kind = path.name.removesuffix(".hst").partition(".")
+    return cls(str(path.parent), jobname, kind, batchtools=False, raw=raw, path=path)
 
 
   def load_history_data(self, raw: bool = False) -> None:
@@ -103,6 +124,10 @@ class History:
     Returns:
     None.
     """
+    if self.path is not None:
+      self.history_data = load_file(self.path, lambda p: self._read_history_file(p, raw))
+      return
+
     name  = HISTORY_FILE.format(jobname=self.jobname, kind=self.kind)
     self.history_data = load_file_segments(self.simpath, name, lambda p: self._read_history_file(p, raw),
                                            self.batchtools)
@@ -182,6 +207,7 @@ class History:
 
     return data
 
+
   @mpl.rc_context(STYLE)
   def plot_history(self, output_path: Path, merger_time: float | None = None) -> None:
     """
@@ -195,7 +221,7 @@ class History:
     None.
     """
     if self.history_data is None:
-      print(f"  Skipping {self.kind} history plot: no data!")
+      print(f"  {_style('$', _DIM)} Skipping {_style(self.kind, _BOLD)} history plot: no data!")
       return
     data = self.history_data
 
@@ -205,9 +231,9 @@ class History:
       try:
         panels.append((ylabel, func(data), logy))
       except KeyError as e:
-        print(f"  Skipping panel {ylabel}: no column {e} in the {self.kind} history!")
+        print(f"  {_style('$', _DIM)} Skipping panel {_style(ylabel, _BOLD)}: no column {e} in the {_style(self.kind, _BOLD)} history!")
     if not panels:
-      print(f"  Skipping {self.kind} history plot: nothing to plot!")
+      print(f"  {_style('$', _DIM)} Skipping {_style(self.kind, _BOLD)} history plot: nothing to plot!")
       return
 
     t = (data["time"] - (merger_time or 0.0)) * MSUN_TO_MS
@@ -230,4 +256,4 @@ class History:
     hst_fig = output_path / f"{self.prefix}_history_{self.kind}.png"
     fig.savefig(hst_fig, dpi=150)
     plt.close(fig)
-    print(f"  Wrote {hst_fig}...")
+    print(f"  {_style('$', _DIM)} Wrote {_style(hst_fig, _CYAN)}...")

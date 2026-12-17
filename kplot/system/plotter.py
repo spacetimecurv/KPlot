@@ -19,6 +19,9 @@ Use in Python:
 Import necessary standard libraries.
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import argparse
 import functools
@@ -45,13 +48,15 @@ from athplot.group_data import GroupData
 
 # Import AthenaK unit conversions / render parameters.
 from kplot.system.units import AthenaK_Units
-from kplot.utils.catalog import scan
+from kplot.utils.catalog import find_segments, scan
 from kplot.system.horizon import HorizonFinder
 from kplot.system.tracker import Tracker
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Global plot style.
-# ---------------------------------------------------------------------------
+# =============================================================
 _STYLE = {
   'lines.markersize': 6,
   'font.family': 'serif',
@@ -83,9 +88,9 @@ _STYLE = {
 
 FIGSIZE = (10, 6)
 
-# ---------------------------------------------------------------------------
-# Units, scales and labels.
-# ---------------------------------------------------------------------------
+# =============================================================
+# Units, scales, labels.
+# =============================================================
 au = AthenaK_Units()
 
 # Scale factors: (var, units) -> multiplicative factor applied to code values
@@ -201,6 +206,7 @@ MSUN_TO_MS = (au.unit_len_cgs / au.cgs.c) * 1.0e3
 # Default density contours.
 _DEFAULT_DENS_CONT = (1e9, 1e10, 1e11, 1e12, 1e13)
 
+
 # Choose spatial coordinates for the plot.
 def spatial_units(units: str) -> tuple[float, str]:
   """
@@ -215,6 +221,7 @@ def spatial_units(units: str) -> tuple[float, str]:
   if units == "code":
     return 1.0, r"\mathrm{M}_\odot"
   return MSUN_TO_KM, r"\mathrm{km}"
+
 
 # Choose time units display for the plot.
 TIME_UNITS = ("Msun", "ms")
@@ -290,6 +297,7 @@ _CODE_VMAX = {
   'stab_A_L':    10.0,
 }
 
+
 # Load the sections specified by the user.
 def load_sections(path: str | None) -> list[str]:
   """
@@ -321,6 +329,7 @@ def load_sections(path: str | None) -> list[str]:
   cp.read_string('[sections]\n' + ''.join(block))
   return [f"{name}={val}" if val else name for name, val in cp.items('sections')]
 
+
 # Parse a 'name[=lo,hi,cmap]' section token.
 def parse_section_spec(token: str) -> tuple[str, float | None, float | None, str | None]:
   """
@@ -342,9 +351,10 @@ def parse_section_spec(token: str) -> tuple[str, float | None, float | None, str
     raise argparse.ArgumentTypeError(f"unknown colormap '{cmap}' for section '{name}'")
   return (name, float(lo) if lo else None, float(hi) if hi else None, cmap or None)
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Section-specific variables.
-# ---------------------------------------------------------------------------
+# =============================================================
 # Neutrino-energy sections: (section name, species index, label)
 _NU_ENERGY_SECTIONS = [
   ("nu_energy",  0, r"$\nu_e$"),
@@ -363,9 +373,10 @@ SECTIONS = [
   "A_L_stab", "A_S_stab",
 ]
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Configure plotting environment.
-# ---------------------------------------------------------------------------
+# =============================================================
 # Configure mpl.
 def configure_matplotlib() -> None:
   """
@@ -377,9 +388,11 @@ def configure_matplotlib() -> None:
   matplotlib.use("Agg", force=True)
   mpl.rcParams.update(_STYLE)
 
+
 # Slice planes selectable for 2-D frame rendering, and their axis letters.
 PLANES = ("xy", "xz", "yz")
 _PLANE_AXES = {"xy": ("x", "y"), "xz": ("x", "z"), "yz": ("y", "z")}
+
 
 # Fetch the coordinate labels for the given plane.
 def plane_axis_labels(plane: str) -> tuple[str, str]:
@@ -394,9 +407,10 @@ def plane_axis_labels(plane: str) -> tuple[str, str]:
   """
   return _PLANE_AXES[plane]
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Helper functions.
-# ---------------------------------------------------------------------------
+# =============================================================
 # List of binary files.
 def glob_bin_files(directory: str, prefix: str) -> list[str]:
   """
@@ -415,6 +429,7 @@ def glob_bin_files(directory: str, prefix: str) -> list[str]:
     if files:
       return sorted(files)
   return []
+
 
 # Print stats from the frame.
 def print_stats(data: BinaryData, var_name: str, time_scale: float = 1.0,
@@ -438,9 +453,10 @@ def print_stats(data: BinaryData, var_name: str, time_scale: float = 1.0,
   print(f"    t={data.time * time_scale:8.3f} {time_axis}  |  "
         f"max={max_val:10.3e}  min={min_val:10.3e}")
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Horizon/Tracker.
-# ---------------------------------------------------------------------------
+# =============================================================
 # CO tracker class holding the necessary data.
 class _CombinedTracker:
   """Lightweight tracker holding concatenated time/x/y/z arrays from all segments."""
@@ -457,6 +473,7 @@ class _CombinedTracker:
     self.y = y
     self.z = z
     self.label = label
+
 
   def position(self, time: float, plane: str) -> tuple[float, float]:
     """
@@ -492,6 +509,7 @@ def _tracker_plane_coords(tracker: _CombinedTracker,
   if plane == "xz":
     return tracker.x, tracker.z
   return tracker.y, tracker.z
+
 
 # Load the CO tracker files into a CombinedTracker object.
 def load_trackers_all(simpath: str, jobname: str = "bhns",
@@ -581,6 +599,7 @@ def draw_trackers(ax: plt.Axes, trackers: list, time: float, plane: str = "xy",
                marker=marker, c=color, s=markersize,
                linewidths=1.5, zorder=10, label=label)
 
+
 # Overlay apparent-horizon position.
 def draw_horizons(ax: plt.Axes, horizons: list | None, trackers: list | None, time: float,
                   plane: str = "xy", coord_scale: float = 1.0, edgecolor: str = "white",
@@ -615,9 +634,10 @@ def draw_horizons(ax: plt.Axes, horizons: list | None, trackers: list | None, ti
                              fill=True, zorder=9)
     ax.add_patch(circle)
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Contour helpers.
-# ---------------------------------------------------------------------------
+# =============================================================
 # Resample AMR block data onto a uniform grid.
 def _resample_uniform(data: BinaryData, var: str, extent: tuple,
                       n: int = 512) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -650,6 +670,7 @@ def _resample_uniform(data: BinaryData, var: str, extent: tuple,
     hi = arr[j0 + 1][:, i0] * (1 - wi) + arr[j0 + 1][:, i0 + 1] * wi
     grid[np.ix_(mj, mi)] = lo * (1 - wj) + hi * wj
   return xc, yc, grid
+
 
 # Draw density contours.
 def draw_density_contours(ax: plt.Axes, fpath: str | None, levels: tuple | None,
@@ -706,9 +727,10 @@ def draw_density_contours(ax: plt.Axes, fpath: str | None, levels: tuple | None,
 
   ax.clabel(cs, fmt=fmt, fontsize=5, inline=True)
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Data segment helpers.
-# ---------------------------------------------------------------------------
+# =============================================================
 # Read the time from the binary file.
 def _read_frame_time(fpath: str) -> tuple[str, float | None]:
   """
@@ -725,6 +747,7 @@ def _read_frame_time(fpath: str) -> tuple[str, float | None]:
   except Exception:
     return (fpath, None)
 
+
 # Find the output directories under the simulation path.
 def find_output_dirs(simpath: str, batchtools: bool = True) -> list[str]:
   """
@@ -735,12 +758,14 @@ def find_output_dirs(simpath: str, batchtools: bool = True) -> list[str]:
   batchtools (bool): Whether simpath holds batchtools output-XXXX segments.
 
   Returns:
-  Sorted list of segment directories ([simpath] without batchtools).
+  Sorted list of segment directories ([simpath] without batchtools), empty if
+  there are none.
   """
-  if not batchtools:
-    return [simpath] if os.path.isdir(simpath) else []
-  pattern = os.path.join(simpath, "output-[0-9][0-9][0-9][0-9]")
-  return sorted(d for d in glob.glob(pattern) if os.path.isdir(d))
+  dirs = find_segments(simpath, batchtools)
+  if batchtools:
+    return [] if dirs == [simpath] else dirs
+  return dirs if os.path.isdir(simpath) else []
+
 
 # Collec the frames from the segments.
 def _collect_frames_by_time(output_dirs: list[str], file_prefix: str) -> dict[float, str]:
@@ -771,6 +796,7 @@ def _collect_frames_by_time(output_dirs: list[str], file_prefix: str) -> dict[fl
     if t is not None:
       time_to_fpath[t] = fpath
   return time_to_fpath
+
 
 # Collect the frames for a given file prefix of all segments.
 def collect_combined_frames(output_dirs: list[str], file_prefix: str | list[str],
@@ -823,9 +849,10 @@ def collect_combined_frames(output_dirs: list[str], file_prefix: str | list[str]
     result.append((global_idx, xy_fpaths, xz_fpaths))
   return result
 
-# ---------------------------------------------------------------------------
-# Diagnostic history / time-series plots
-# ---------------------------------------------------------------------------
+
+# =============================================================
+# Diagnostic history / timeseries plots.
+# =============================================================
 # Plot the baryon mass conservation and hamiltonian constraint.
 def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath: str,
                      fname: str, time_axis: str = "Msun", logy: bool = False,
@@ -856,12 +883,12 @@ def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath:
     ax.set_yscale("log")
   fig.savefig(os.path.join(figpath, fname), dpi=150)
   plt.close(fig)
-  print(f"  Saved {fname}")
+  print(f"  {_style('$', _DIM)} Saved {_style(fname, _CYAN)}...")
 
 
-# ---------------------------------------------------------------------------
+# =============================================================
 # Per-frame slice renderers.
-# ---------------------------------------------------------------------------
+# =============================================================
 # Main plotting interface function, to plot variable
 # in specific unit system.
 def plot_params(var: str, units: str = 'code') -> tuple[float, str, bool, float | None,
@@ -889,6 +916,7 @@ def plot_params(var: str, units: str = 'code') -> tuple[float, str, bool, float 
 
   return scale, label, use_log, vmin, vmax
 
+
 # Rescale derived variables.
 def _rescaled(fn: Callable, scale: float, *args) -> np.ndarray:
   """
@@ -904,6 +932,7 @@ def _rescaled(fn: Callable, scale: float, *args) -> np.ndarray:
   """
   return fn(*args) * scale
 
+
 # Load frame with binary data.
 def _load_frame(fpaths: list[str]) -> BinaryData | GroupData:
   """
@@ -917,6 +946,7 @@ def _load_frame(fpaths: list[str]) -> BinaryData | GroupData:
   """
   return BinaryData(fpaths[0]) if len(fpaths) == 1 else GroupData(fpaths)
 
+
 # Load frame base.
 def _frame_base(data: BinaryData | GroupData) -> BinaryData:
   """
@@ -929,6 +959,7 @@ def _frame_base(data: BinaryData | GroupData) -> BinaryData:
   The (first) BinaryData.
   """
   return data.datasets[0] if isinstance(data, GroupData) else data
+
 
 # Rescale image extent by coordinate scale.
 def rescale_image_extents(ax: plt.Axes, coord_scale: float) -> None:
@@ -948,6 +979,7 @@ def rescale_image_extents(ax: plt.Axes, coord_scale: float) -> None:
     x0, x1, y0, y1 = im.get_extent()
     im.set_extent([x0 * coord_scale, x1 * coord_scale,
                    y0 * coord_scale, y1 * coord_scale])
+
 
 # Draw AMR grid structure.
 def draw_refinement_grid(ax: plt.Axes, data: BinaryData, alpha: float = 0.4,
@@ -1001,6 +1033,7 @@ def draw_refinement_grid(ax: plt.Axes, data: BinaryData, alpha: float = 0.4,
       zorder=5,
     )
     ax.add_patch(rect)
+
 
 # Zoom layout: square overview panel with one tracker-following panel per object above it.
 def _render_zoom_layout(data: BinaryData | GroupData, var_name: str, plot_kwargs: dict,
@@ -1128,6 +1161,7 @@ def _render_zoom_layout(data: BinaryData | GroupData, var_name: str, plot_kwargs
                y=(H - 0.15) / H, fontsize="x-large")
   return fig
 
+
 # Each worker renders a frame.
 def _render_frame_worker_all(kw: dict) -> None:
   """
@@ -1187,7 +1221,7 @@ def _render_frame_worker_all(kw: dict) -> None:
   try:
     data_xy = _load_frame(xy_fpaths)
   except FileNotFoundError as err:
-    print(f"  Missing file: {err}, skipping frame {global_idx}")
+    print(f"  {_style('$', _DIM)} Missing file: {err}, skipping frame {_style(global_idx, _BOLD)}")
     return
 
   data_xz = None
@@ -1291,6 +1325,7 @@ def _render_frame_worker_all(kw: dict) -> None:
   os.replace(out + ".tmp", out)
   plt.close(fig)
 
+
 # Broken frame should not stop others.
 def _render_frame_safe(kw: dict) -> bool:
   """Render one frame; False (with warning) if it fails."""
@@ -1299,8 +1334,9 @@ def _render_frame_safe(kw: dict) -> bool:
     return True
   except Exception as e:
     plt.close("all")
-    print(f"  Warning: skipping frame {kw['global_idx']} ({kw['xy_fpaths'][0]}): {e}")
+    print(f"  {_style('$', _DIM)} Warning: skipping frame {_style(kw['global_idx'], _BOLD)} ({_style(kw['xy_fpaths'][0], _CYAN)}): {e}")
     return False
+
 
 # Render all the frames by setting the worker args.
 def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | list[str],
@@ -1383,7 +1419,7 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
   frames = collect_combined_frames(output_dirs, prefixes, comp_prefix, step)
 
   if not frames:
-    print(f"  No files found for prefix '{file_prefix}'")
+    print(f"  {_style('$', _DIM)} No files found for prefix '{_style(file_prefix, _BOLD)}'")
     return
 
   if out_prefix is None:
@@ -1396,9 +1432,9 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
     frames = [(gi, xy, xz) for gi, xy, xz in frames
               if not os.path.exists(os.path.join(outdir, f"{out_prefix}_{gi:05d}.png"))]
     if not frames:
-      print(f"  All frames already exist, skipping '{var_name}'")
+      print(f"  {_style('$', _DIM)} All frames already exist, skipping '{_style(var_name, _BOLD)}'...")
       return
-    print(f"  Skipping existing, rendering {len(frames)} new frame(s)")
+    print(f"  {_style('$', _DIM)} Skipping existing, rendering {_style(len(frames), _BOLD)} new frame(s)...")
 
   # Match every frame to the density slices at the same time.
   dens_fpaths = {}
@@ -1450,11 +1486,12 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
   with multiprocessing.Pool(n_workers, initializer=configure_matplotlib) as pool:
     n_ok = sum(pool.map(_render_frame_safe, worker_args))
 
-  print(f"  Rendered {n_ok} of {len(frames)} frames for '{var_name}'")
+  print(f"  {_style('$', _DIM)} Rendered {_style(n_ok, _BOLD)} of {_style(len(frames), _BOLD)} frames for '{_style(var_name, _BOLD)}'")
 
-# ---------------------------------------------------------------------------
-# Derived average neutrino energy (E:s / N:s)
-# ---------------------------------------------------------------------------
+
+# =============================================================
+# Dervied average neutrino energy.
+# =============================================================
 def _calc_average_energy(rE: np.ndarray, rN: np.ndarray) -> np.ndarray:
   """
   Average neutrino energy E/N (0 where N = 0).
@@ -1469,9 +1506,10 @@ def _calc_average_energy(rE: np.ndarray, rN: np.ndarray) -> np.ndarray:
   with np.errstate(divide="ignore", invalid="ignore"):
     return np.where(rN > 0, rE / rN, 0.0)
 
-# ---------------------------------------------------------------------------
-# Masked MHD stability criteria (Schwarzschild/Ledoux)
-# ---------------------------------------------------------------------------
+
+# =============================================================
+# Masked MHD stability criteria (Schwarzschild/Ledoux).
+# =============================================================
 def _masked_A(A: np.ndarray, rho: np.ndarray, rho_cut: float, jump: float) -> np.ndarray:
   """
   Mask A(L/S) where the stellar matter is absent or the density jumps between neighbours.
@@ -1496,9 +1534,10 @@ def _masked_A(A: np.ndarray, rho: np.ndarray, rho_cut: float, jump: float) -> np
   out[bad | (d > jump)] = np.nan
   return out
 
-# ---------------------------------------------------------------------------
-# Area-weighted average Y_e (s_00) time series
-# ---------------------------------------------------------------------------
+
+# =============================================================
+# Area-averaged Ye timeseries.
+# =============================================================
 # Compute the average Ye on a given slice per worker.
 def _compute_s00_avg_worker_fpath(fpath: str) -> tuple[float, float] | None:
   """
@@ -1513,7 +1552,7 @@ def _compute_s00_avg_worker_fpath(fpath: str) -> tuple[float, float] | None:
   try:
     data = BinaryData(fpath)
   except FileNotFoundError:
-    print(f"  Missing {fpath}, skipping")
+    print(f"  {_style('$', _DIM)} Missing {_style(fpath, _CYAN)}, skipping...")
     return None
 
   total_sum  = 0.0
@@ -1530,6 +1569,7 @@ def _compute_s00_avg_worker_fpath(fpath: str) -> tuple[float, float] | None:
   if total_area == 0:
     return None
   return (data.time, total_sum / total_area)
+
 
 # Plot the 1D time series of avg. Ye against time.
 def plot_s00_timeseries_all(output_dirs: list[str], figpath: str, jobname: str = "bhns",
@@ -1552,7 +1592,7 @@ def plot_s00_timeseries_all(output_dirs: list[str], figpath: str, jobname: str =
   """
   time_to_fpath = _collect_frames_by_time(output_dirs, file_prefix)
   if not time_to_fpath:
-    print(f"  No files found for prefix '{file_prefix}' across segments")
+    print(f"  {_style('$', _DIM)} No files found for prefix '{_style(file_prefix, _BOLD)}' across segments")
     return
 
   sorted_fpaths = [time_to_fpath[t] for t in sorted(time_to_fpath.keys())]
@@ -1563,7 +1603,7 @@ def plot_s00_timeseries_all(output_dirs: list[str], figpath: str, jobname: str =
 
   results = sorted((r for r in results if r is not None), key=lambda x: x[0])
   if not results:
-    print("  No s_00 data found")
+    print(f"  {_style('$', _DIM)} No s_00 data found!")
     return
 
   times  = np.array([r[0] for r in results])
@@ -1572,9 +1612,10 @@ def plot_s00_timeseries_all(output_dirs: list[str], figpath: str, jobname: str =
   _plot_timeseries((times - (t_merger or 0.0)) * time_scale, avg_ye, r"$\langle Y_e \rangle$", figpath,
                    f"{jobname}_avg_s00_timeseries.png", time_axis=time_axis, t_merger=t_merger)
 
-# ---------------------------------------------------------------------------
-# System plotter class.
-# ---------------------------------------------------------------------------
+
+# =============================================================
+# SystemPlotter class.
+# =============================================================
 class SystemPlotter:
   """
   Full-run visualization driver for a AthenaK simulation.
@@ -1664,6 +1705,7 @@ class SystemPlotter:
     self.zoom_domain   = tuple(zoom_domain) if zoom_domain is not None else None
     self.t_merger      = t_merger
 
+
   # Frame output name.
   def frame_out(self, name: str, companion: str = "none") -> str:
     """
@@ -1677,6 +1719,7 @@ class SystemPlotter:
     '<job>_frame_<name>_<plane>[_<companion>]'.
     """
     return f"{self.jobname}_frame_{self.frame_dir(name, companion)}"
+
 
   # Secton output directory.
   def frame_dir(self, name: str, companion: str = "none") -> str:
@@ -1695,6 +1738,7 @@ class SystemPlotter:
       suffix = "_zoom"
     return f"{name}_{self.plane}{suffix}"
 
+
   # Shared tracker/horizon data.
   @property
   def trackers(self) -> list[_CombinedTracker | None]:
@@ -1707,6 +1751,7 @@ class SystemPlotter:
     if self._trackers is None:
       self._trackers = load_trackers_all(self.simpath, self.jobname, self.batchtools)
     return self._trackers
+
 
   @property
   def horizons(self) -> list[dict | None]:
@@ -1721,6 +1766,7 @@ class SystemPlotter:
                                       self.batchtools).horizon_data for k in (0, 1)]
     
     return self._horizons
+
 
   def slice_prefixes(self, fields: list[str], plane: str | None = None) -> list[str]:
     """
@@ -1753,6 +1799,7 @@ class SystemPlotter:
       out.append(max(stems, key=stems.get))
     return list(dict.fromkeys(out))
 
+
   # Shared render function.
   def render_field(self, var_name: str, name: str,
                    cmap: str = "inferno", var_key: str | None = None,
@@ -1776,21 +1823,21 @@ class SystemPlotter:
     try:
       file_prefix = self.slice_prefixes(fields)
     except LookupError as err:
-      print(f"  Skipping {name}: {err}")
+      print(f"  {_style('$', _DIM)} Skipping {_style(name, _BOLD)}: {err}")
       return
     comp_prefix, dens_prefix, dens_comp_prefix = None, None, None
     if self.companion != "none" and self.zoom_domain is None:
       try:
         comp_prefix = self.slice_prefixes(fields, self.companion)
       except LookupError as err:
-        print(f"  No companion panel: {err}")
+        print(f"  {_style('$', _DIM)} No companion panel: {err}")
     if self.plot_contours:
       try:
         dens_prefix = self.slice_prefixes(["dens"])[0]
         if comp_prefix is not None:
           dens_comp_prefix = self.slice_prefixes(["dens"], self.companion)[0]
       except LookupError as err:
-        print(f"  No density contours: {err}")
+        print(f"  {_style('$', _DIM)} No density contours: {err}")
     scale, label, use_log, lo, hi = plot_params(var_key, self.units)
     u_lo, u_hi, u_cmap = self.overrides.get(self.section, (None, None, None))
     cmap = u_cmap or cmap
@@ -1830,6 +1877,7 @@ class SystemPlotter:
                       path_fade=self.path_fade, show_marker=self.show_marker,
                       zoom_domain=self.zoom_domain, t_merger=self.t_merger)
 
+
   # Section renderer.
   def density(self) -> None:
     """
@@ -1842,6 +1890,7 @@ class SystemPlotter:
     self.render_field("dens",
                        "dens")
 
+
   def temperature(self) -> None:
     """
     Render the temperature frames.
@@ -1852,6 +1901,7 @@ class SystemPlotter:
     print("[temperature] Rendering temperature frames...")
     self.render_field("temperature",
                        "temperature")
+
 
   def s00(self) -> None:
     """
@@ -1864,6 +1914,7 @@ class SystemPlotter:
     self.render_field("s_00",
                        "s00")
 
+
   def rad_E(self) -> None:
     """
     Render the radiation energy E:0 frames.
@@ -1873,6 +1924,7 @@ class SystemPlotter:
     """
     print("[rad_E] Rendering radiation energy E:0 frames...")
     self.render_field("E:0", "rad_E0")
+
 
   def rad_N(self) -> None:
     """
@@ -1884,6 +1936,7 @@ class SystemPlotter:
     print("[rad_N] Rendering radiation number density N:0 frames...")
     self.render_field("N:0", "rad_N0")
 
+
   def rad_N2(self) -> None:
     """
     Render the radiation number density N:2 (heavy lepton) frames.
@@ -1893,6 +1946,7 @@ class SystemPlotter:
     """
     print("[rad_N2] Rendering radiation number density N:2 (heavy lepton) frames...")
     self.render_field("N:2", "rad_N2")
+
 
   def rad_abs(self) -> None:
     """
@@ -1904,6 +1958,7 @@ class SystemPlotter:
     print("[rad_abs] Rendering absorption opacity abs_1:0 frames...")
     self.render_field("abs_1:0", "abs1_0")
 
+
   def rad_abs0(self) -> None:
     """
     Render the absorption opacity abs_0:0 frames.
@@ -1913,6 +1968,7 @@ class SystemPlotter:
     """
     print("[rad_abs0] Rendering absorption opacity abs_0:0 frames...")
     self.render_field("abs_0:0", "abs0_0")
+
 
   def rad_eta0(self) -> None:
     """
@@ -1924,6 +1980,7 @@ class SystemPlotter:
     print("[rad_eta0] Rendering emissivity eta_0:0 frames...")
     self.render_field("eta_0:0", "eta0_0")
 
+
   def rad_eta1(self) -> None:
     """
     Render the emissivity eta_1:0 frames.
@@ -1933,6 +1990,7 @@ class SystemPlotter:
     """
     print("[rad_eta1] Rendering emissivity eta_1:0 frames...")
     self.render_field("eta_1:0", "eta1_0")
+
 
   def conH(self) -> None:
     """
@@ -1945,6 +2003,7 @@ class SystemPlotter:
     self.render_field("derived:abs_con_H",
                        "con_H", var_key="con_H", derived=(np.abs, ["con_H"]))
 
+
   def conM(self) -> None:
     """
     Render the momentum constraint |con_M| frames.
@@ -1955,6 +2014,7 @@ class SystemPlotter:
     print("[z4c] Rendering con_M (momentum constraint) frames...")
     self.render_field("derived:abs_con_M",
                         "con_M", var_key="con_M", derived=(np.abs, ["con_M"]))
+
 
   def conC(self) -> None:
     """
@@ -1967,6 +2027,7 @@ class SystemPlotter:
     self.render_field("derived:abs_con_C",
                         "con_C", var_key="con_C", derived=(np.abs, ["con_C"]))
 
+
   def conZ(self) -> None:
     """
     Render the constraint |con_Z| frames.
@@ -1977,6 +2038,7 @@ class SystemPlotter:
     print("[z4c] Rendering con_Z (constraint) frames...")
     self.render_field("derived:abs_con_Z",
                         "con_Z", var_key="con_Z", derived=(np.abs, ["con_Z"]))
+
 
   def alpha(self) -> None:
     """
@@ -1989,6 +2051,7 @@ class SystemPlotter:
     self.render_field("z4c_alpha", "alpha",
                       var_key="alpha")
 
+
   def s00_avg(self) -> None:
     """
     Plot the average Y_e (s_00) time series.
@@ -2000,12 +2063,13 @@ class SystemPlotter:
     try:
       prefix = self.slice_prefixes(["s_00"])[0]
     except LookupError as err:
-      print(f"  Skipping s00_avg: {err}")
+      print(f"  {_style('$', _DIM)} Skipping s00_avg: {err}")
       return
     plot_s00_timeseries_all(self.output_dirs, self.figpath, self.jobname,
                             file_prefix=prefix,
                             time_scale=self.time_scale, time_axis=self.time_axis,
                             t_merger=self.t_merger)
+
 
   def avg_energy(self) -> None:
     """
@@ -2018,6 +2082,7 @@ class SystemPlotter:
     self.render_field("derived:avg_energy",
                       "avg_energy", cmap="viridis", var_key="avg_energy",
                       derived=(_calc_average_energy, ["E:0", "N:0"]))
+
 
   def _nu_energy(self, section: str, species: int, label: str) -> None:
     """
@@ -2036,6 +2101,7 @@ class SystemPlotter:
                       section, cmap="viridis", var_key="nu_energy",
                       derived=(_calc_average_energy, [f"E:{species}", f"N:{species}"]))
 
+
   def AS(self) -> None:
     """
     Render the Schwarzschild discriminant A_S frames (masked outside the star).
@@ -2048,6 +2114,7 @@ class SystemPlotter:
                       derived=(functools.partial(_masked_A, rho_cut=1e-12, jump=2.0),
                                ["stab_A_S", "dens"]))
 
+
   def AL(self) -> None:
     """
     Render the Ledoux discriminant A_L frames (masked outside the star).
@@ -2059,6 +2126,7 @@ class SystemPlotter:
                       print_minmax=False,
                       derived=(functools.partial(_masked_A, rho_cut=1e-12, jump=2.0),
                                 ["stab_A_L", "dens"]))
+
 
   # Dispatch table mapping the section name to the render function.
   def _dispatch_table(self) -> dict[str, Callable[[], None]]:
@@ -2094,6 +2162,7 @@ class SystemPlotter:
                         self._nu_energy(sec, sp, lb))
     return table
 
+
   # Main function to run the renderer.
   def run(self, sections: tuple | list = ("all",)) -> None:
     """
@@ -2111,9 +2180,9 @@ class SystemPlotter:
     sections = [name for name, *_ in specs]
     if not self.output_dirs:
       if self.batchtools:
-        print(f"ERROR: No output-XXXX directories found under {self.simpath}")
+        print(f"  {_style('$', _DIM)} ERROR: No output-XXXX directories found under {_style(self.simpath, _CYAN)}")
       else:
-        print(f"ERROR: {self.simpath} is not a directory")
+        print(f"  {_style('$', _DIM)} ERROR: {_style(self.simpath, _CYAN)} is not a directory")
       raise SystemExit(1)
 
     configure_matplotlib()
@@ -2148,9 +2217,10 @@ class SystemPlotter:
 
     print("\nDone.")
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # CLI options.
-# ---------------------------------------------------------------------------
+# =============================================================
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   """
   Parse the command-line arguments.
@@ -2225,9 +2295,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--config", default=None, help="config.ini with a [sections] section")
   return parser.parse_args(argv)
 
-# ---------------------------------------------------------------------------
+
+# =============================================================
 # Main.
-# ---------------------------------------------------------------------------
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the system plotter.
@@ -2263,6 +2334,7 @@ def main(argv: list[str] | None = None) -> None:
   )
   sections = args.sections or load_sections(args.config) or ["all"]
   plotter.run(sections)
+
 
 if __name__ == "__main__":
   main()

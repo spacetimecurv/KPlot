@@ -1,9 +1,19 @@
 """Utility for dealing with AthenaK parfiles."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 from pathlib import Path
 import re
 
+# KPlot utility.
+from kplot.utils.style import _style, _DIM
+
+
+# =============================================================
+# Parfile class.
+# =============================================================
 # Define the Parfile class.
 class Parfile:
   """
@@ -22,6 +32,7 @@ class Parfile:
     """
     self.parfile_path = Path(parfile_path)
     self.read_parfile()
+
 
   # Read parfile parameters, if existing.
   def read_parfile(self) -> None:
@@ -51,7 +62,8 @@ class Parfile:
 
     self.parfile_dict = par
     if par:
-      print("$ Parfile loaded successfully...")
+      print(f"  {_style('$', _DIM)} Parfile loaded successfully...")
+
 
   # Small getter function to get parameter value.
   def get(self, block: str, key: str, default: object = None, typ: type = float) -> object:

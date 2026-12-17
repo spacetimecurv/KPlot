@@ -21,20 +21,34 @@ Command line:
     kplot-sphere-butterfly --output-dir DIR --radius 50 --plot-only [--t-merger T]
 """
 
+# =============================================================
+# Modules.
+# =============================================================
+# Built-on libraries.
 import os
 
+# Third-party libraries.
 import numpy as np
 
-from ..utils.cli import require_sph, sphere_parser
-from ..utils.grmhd import fluid
-from ..utils.plotting import savefig, time_axis
-from ..utils.quadrature import integrate_over_phi_riemann
-from ..utils.surface import Surface, run, save_centers, stack
+# KPlot utility.
+from kplot.utils.cli import require_sph, sphere_parser
+from kplot.utils.grmhd import fluid
+from kplot.utils.plotting import savefig, time_axis
+from kplot.utils.quadrature import integrate_over_phi_riemann
+from kplot.utils.surface import Surface, run, save_centers, stack
+from kplot.utils.style import _style, _DIM, _CYAN
 
+
+# =============================================================
+# Defaults.
+# =============================================================
 DEFAULT_RADIUS = 300.0
 DEFAULT_JOBNAME = "bns"
 
 
+# =============================================================
+# Compute helper.
+# =============================================================
 def _compute(s: Surface, ctx: None) -> dict:
   """
   Density-weighted, azimuthally averaged toroidal field <b^phi>(theta).
@@ -54,6 +68,9 @@ def _compute(s: Surface, ctx: None) -> dict:
   return {'bphi_theta': num / den, 'theta': s.theta_1d}
 
 
+# =============================================================
+# Analyze.
+# =============================================================
 def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS,
             jobname: str = DEFAULT_JOBNAME, n_workers: int | None = None) -> None:
   """
@@ -75,7 +92,7 @@ def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS
 
   os.makedirs(output_dir, exist_ok=True)
   save_centers(os.path.join(output_dir, 'sphere_center_butterfly.txt'), res)
-  print(f'Peak |<b^phi>|: {np.abs(bphi_theta_arr).max():.6e} (code units)')
+  print(f'  {_style("$", _DIM)} Peak |<b^phi>|: {np.abs(bphi_theta_arr).max():.6e} (code units)')
 
   np.save(os.path.join(output_dir, 'butterfly_bphi.npy'), bphi_theta_arr)
   np.savetxt(os.path.join(output_dir, 'time_sph_butterfly.txt'), time_arr,
@@ -83,9 +100,12 @@ def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS
   np.savetxt(os.path.join(output_dir, 'theta_centers_sph_butterfly.txt'), res[0]['theta'],
              header='theta [rad] (axis 1 of butterfly_bphi.npy)', fmt='%.6e')
 
-  print(f'All outputs saved to {output_dir}')
+  print(f'  {_style("$", _DIM)} All outputs saved to {_style(output_dir, _CYAN)}')
 
 
+# =============================================================
+# Plotting.
+# =============================================================
 def plot_butterfly(output_dir: str, radius: float = DEFAULT_RADIUS,
                    t_merger: float | None = None) -> None:
   """
@@ -107,7 +127,7 @@ def plot_butterfly(output_dir: str, radius: float = DEFAULT_RADIUS,
 
   path = os.path.join(output_dir, 'butterfly_bphi.npy')
   if not os.path.exists(path):
-    print("  No butterfly diagram output found; skipping.")
+    print(f"  {_style('$', _DIM)} No butterfly diagram output found; skipping.")
     return
 
   bphi  = np.load(path) # (Nt, Ntheta)
@@ -116,7 +136,7 @@ def plot_butterfly(output_dir: str, radius: float = DEFAULT_RADIUS,
 
   vmax = np.abs(bphi).max()
   if vmax <= 0:
-    print("  Butterfly diagram is all zero; skipping.")
+    print(f"  {_style('$', _DIM)} Butterfly diagram is all zero; skipping.")
     return
   norm = SymLogNorm(linthresh=vmax / 1e3, vmin=-vmax, vmax=vmax, base=10)
   t_ms, xlabel = time_axis(t_merger)
@@ -135,6 +155,9 @@ def plot_butterfly(output_dir: str, radius: float = DEFAULT_RADIUS,
   savefig(fig, os.path.join(output_dir, 'fig_butterfly.png'))
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the butterfly analysis.

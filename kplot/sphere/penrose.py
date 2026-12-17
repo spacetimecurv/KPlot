@@ -20,17 +20,30 @@ z4c_gauge) with center_tracker = 0, e.g.
   center_tracker = 0
 """
 
+# =============================================================
+# Modules.
+# =============================================================
+# Built-in libraries.
 import os
 
+# Third-party libraries.
 import numpy as np
 
-from ..utils.cli import require_sph, sphere_parser
-from ..utils.eos import enthalpy, load_eos
-from ..utils.grmhd import fluid, sqrt_det
-from ..utils.parallel import default_workers, pool_map
-from ..utils.plotting import savefig, time_axis
-from ..utils.surface import MHD_FIELDS, Surface, run
+# KPlot utility.
+from kplot.system.horizon import HorizonFinder
+from kplot.system.tracker import Tracker
+from kplot.utils.cli import require_sph, sphere_parser
+from kplot.utils.eos import enthalpy, load_eos
+from kplot.utils.grmhd import fluid, sqrt_det
+from kplot.utils.parallel import default_workers, pool_map
+from kplot.utils.plotting import savefig, time_axis
+from kplot.utils.surface import MHD_FIELDS, Surface, run
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
+
+# =============================================================
+# Defaults.
+# =============================================================
 # Defaults.
 DEFAULT_RADII   = (5.0, 10.0)
 DEFAULT_JOBNAME = "bns"
@@ -43,6 +56,9 @@ PROFILES = ('edot_EM', 'edot_MA', 'jdot_EM', 'jdot_MA', 'einf', 'gtt', 'P2', 'P2
             'fP2', 'fneg_e', 'omF_num', 'omF_den')
 
 
+# =============================================================
+# Helpers.
+# =============================================================
 def _tag(radius: float) -> str:
   """
   Radius as used in the output file names.
@@ -56,6 +72,9 @@ def _tag(radius: float) -> str:
   return f'{radius:g}'
 
 
+# =============================================================
+# State.
+# =============================================================
 def _state(eos: dict, dens: np.ndarray, press: np.ndarray, ye: np.ndarray,
            temperature: np.ndarray, vel: list[np.ndarray], bcc: list[np.ndarray], g: tuple,
            alp: np.ndarray, bet: list[np.ndarray], pos: tuple) -> dict:
@@ -114,6 +133,9 @@ def _state(eos: dict, dens: np.ndarray, press: np.ndarray, ye: np.ndarray,
   }
 
 
+# =============================================================
+# Compute.
+# =============================================================
 def _compute(s: Surface, eos: dict) -> dict:
   """
   Lasota fluxes and profiles on one surface.
@@ -184,6 +206,9 @@ def _compute(s: Surface, eos: dict) -> dict:
   }
 
 
+# =============================================================
+# Analyze.
+# =============================================================
 def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
             radii: list[float] = DEFAULT_RADII, jobname: str = DEFAULT_JOBNAME,
             n_workers: int | None = None) -> None:
@@ -224,11 +249,14 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
              time=time, theta=res[0]['theta'],
              center=np.array([d['center'] for d in res]),
              **{k: np.array([d[k] for d in res]) for k in PROFILES})
-    print(f'r = {radius:g}: {len(res)} snapshots -> {path}')
+    print(f'  {_style("$", _DIM)} r = {radius:g}: {_style(len(res), _BOLD)} snapshots -> {_style(path, _CYAN)}')
 
-  print(f'All outputs saved to {output_dir}')
+  print(f'  {_style("$", _DIM)} All outputs saved to {_style(output_dir, _CYAN)}')
 
 
+# =============================================================
+# Plotting.
+# =============================================================
 def load_horizon(horizon_file: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
   """
   Black hole mass and horizon angular velocity from an AthenaK horizon summary.
@@ -239,9 +267,9 @@ def load_horizon(horizon_file: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]
   Returns:
   (time, M, omega_H).
   """
-  data = np.loadtxt(horizon_file, comments='#')
-  t, first = np.unique(data[:, 1], return_index=True)
-  M, S = data[first, 2], data[first, 6]
+  data = HorizonFinder.from_file(horizon_file).horizon_data
+  t, first = np.unique(data['time'], return_index=True)
+  M, S = data['mass'][first], data['S'][first]
   a = S / M
   r_plus = M + np.sqrt(np.maximum(M**2 - a**2, 0.0))
   return t, M, a / (2.0 * M * r_plus)
@@ -312,14 +340,14 @@ def plot_penrose(output_dir: str, radii: list[float] = DEFAULT_RADII,
   for radius in sorted(set(float(r) for r in radii)):
     path = os.path.join(output_dir, f'penrose_r{_tag(radius)}.txt')
     if not os.path.exists(path):
-      print(f'  No {path}; skipping r = {radius:g}.')
+      print(f'  {_style("$", _DIM)} No {_style(path, _CYAN)}; skipping r = {radius:g}.')
       continue
     d = np.atleast_2d(np.loadtxt(path))
     ts = {'time': d[:, 0], **{k: d[:, i + 1] for i, k in enumerate(COLUMNS)}}
     prof = dict(np.load(os.path.join(output_dir, f'penrose_profiles_r{_tag(radius)}.npz')))
     data[radius] = (ts, prof)
   if not data:
-    print('  Nothing to plot.')
+    print(f'  {_style("$", _DIM)} Nothing to plot!')
     return
 
   # ------- FLUXES VS TIME -------
@@ -437,7 +465,7 @@ def _plot_noether(output_dir: str, data: dict, t_merger: float | None) -> None:
   t_ms, xlabel = time_axis(t_merger)
   for radius, (ts, prof) in data.items():
     if 'fP2' not in prof:
-      print(f'  r = {radius:g}: no Noether profiles in the .npz; re-run the analysis.')
+      print(f'  {_style("$", _DIM)} r = {radius:g}: no Noether profiles in the .npz; re-run the analysis.')
       continue
     keep = prof['time'] >= (t_merger if t_merger is not None else -np.inf)
     if not keep.any():
@@ -480,6 +508,9 @@ def _plot_noether(output_dir: str, data: dict, t_merger: float | None) -> None:
     savefig(fig, os.path.join(output_dir, f'fig_penrose_noether_r{_tag(radius)}.png'))
 
 
+# =============================================================
+# Penrose slices.
+# =============================================================
 # Per-worker state of plot_noether_slice.
 _W_EOS   = None
 _W_SLICE = None
@@ -513,7 +544,6 @@ def _slice_worker(task: tuple) -> None:
   from matplotlib.colors import SymLogNorm
   from kplot.utils.bin3d import slice_cells
   from kplot.volume.cells import read_blocks
-  from kplot.system.horizon import HorizonFinder
   from ..utils.constants import MSUN_TO_MS
   from .plots import plt
 
@@ -612,13 +642,12 @@ def plot_noether_slice(simpath: str, eos_table: str, output_dir: str,
   Returns:
   None.
   """
-  from glob import glob
-  from kplot.system.horizon import HorizonFinder
   from ..utils.catalog import dump_dirs, find, scan
 
   snaps = find(scan(dump_dirs(simpath, 'bin'), 'bin', jobname), FIELDS)
-  tracker = np.concatenate([np.loadtxt(f, comments='#', ndmin=2) for f in
-                            glob(os.path.join(simpath, 'output-*', f'{jobname}.co_0.txt'))])
+  tracker = (Tracker(simpath, jobname).tracker_data or {}).get(0)
+  if tracker is None:
+    raise FileNotFoundError(f'No BH tracker data for {jobname} in {simpath}.')
   horizon = HorizonFinder(simpath, jobname)
 
   # Time, BH center and horizon shape of each snapshot.
@@ -627,10 +656,10 @@ def plot_noether_slice(simpath: str, eos_table: str, output_dir: str,
     snaps = [s for s in snaps if int(s.tag) in snapshots]
   for snap in snaps:
     time = snap.time
-    i = np.argmin(np.abs(tracker[:, 1] - time))
-    if abs(tracker[i, 1] - time) > 1.0:
-      raise RuntimeError(f'No BH tracker entry near t = {time:g} in {simpath}/output-*.')
-    tasks.append((snap, tracker[i, 2:5], horizon.shape_coeffs(time)))
+    i = np.argmin(np.abs(tracker['time'] - time))
+    if abs(tracker['time'][i] - time) > 1.0:
+      raise RuntimeError(f'No BH tracker entry near t = {time:g} in {simpath}.')
+    tasks.append((snap, np.array([tracker[k][i] for k in 'xyz']), horizon.shape_coeffs(time)))
 
   os.makedirs(output_dir, exist_ok=True)
   pool_map(_slice_worker, tasks, min(n_workers or default_workers(), len(tasks)),
@@ -638,6 +667,9 @@ def plot_noether_slice(simpath: str, eos_table: str, output_dir: str,
            initargs=(load_eos(eos_table), (output_dir, half_width, npts)))
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the Penrose analysis.

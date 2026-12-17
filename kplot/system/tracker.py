@@ -14,8 +14,9 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 
 # KPlot utility.
-from kplot.utils.catalog import load_file_segments
+from kplot.utils.catalog import load_file, load_file_segments
 from kplot.utils.plotting import COLORS, STYLE
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
 
 # =============================================================
@@ -34,7 +35,8 @@ class Tracker:
   A class to handle AthenaK's tracker files.
   """
 
-  def __init__(self, simpath: str, jobname: str, batchtools: bool = True) -> None:
+  def __init__(self, simpath: str, jobname: str, batchtools: bool = True,
+               path: str | Path | None = None, index: int = 0) -> None:
     """
     Point the class to the tracker files, i.e. <job>.co_0/1.txt.
 
@@ -42,7 +44,11 @@ class Tracker:
     simpath (str): Path to the simulation directory.
     jobname (str): Name of the job.
     batchtools (bool): Whether batchtools segments are present.
+    path (str): Explicit tracker file (overrides the segments).
+    index (int): Key of the explicit file in tracker_data.
     """
+    self.path         = path
+    self.index        = index
     self.simpath      = simpath
     self.jobname      = jobname
     self.batchtools   = batchtools
@@ -51,6 +57,23 @@ class Tracker:
 
     # Load the data.
     self.load_tracker_data()
+
+
+  @classmethod
+  def from_file(cls, path: str | Path, index: int = 0) -> "Tracker":
+    """
+    Create a Tracker from one tracker file.
+
+    Parameters:
+    path (str): Path to the tracker file.
+    index (int): Key under which the data is stored in tracker_data.
+
+    Returns:
+    The Tracker holding the data of this file.
+    """
+    path    = Path(path)
+    jobname = path.name.rsplit(".co_", 1)[0]
+    return cls(str(path.parent), jobname, batchtools=False, path=path, index=index)
 
 
   @staticmethod
@@ -84,6 +107,10 @@ class Tracker:
     Returns:
     None.
     """
+    if self.path is not None:
+      self.tracker_data = {self.index: load_file(self.path, self._read_tracker_file)}
+      return
+
     data = {}
     for k in (0, 1):
       name = TRACKER_FILE.format(jobname=self.jobname, index=k)
@@ -113,7 +140,7 @@ class Tracker:
     i = np.argmin(abs(d["time"] - t))
     best = (d["time"][i], (d["x"][i], d["y"][i], d["z"][i]))
     if abs(best[0] - t) > 1.0:
-      print(f"Warning: tracker {ico} nearest time is {best[0]:.1f}, not {t}")
+      print(f"  {_style('$', _DIM)} Warning: tracker {_style(ico, _BOLD)} nearest time is {best[0]:.1f}, not {t}")
 
     return best[1]
 
@@ -131,7 +158,7 @@ class Tracker:
     None.
     """
     if self.tracker_data is None:
-      print("  Skipping tracker plot: no data!")
+      print(f"  {_style('$', _DIM)} Skipping tracker plot: no data!")
       return
     
     fig, ax = plt.subplots(figsize=(6, 6), layout='compressed')
@@ -146,7 +173,7 @@ class Tracker:
     tracker_fig = output_path / f"{self.prefix}_tracker.png"
     fig.savefig(tracker_fig, dpi=150)
     plt.close(fig)
-    print(f"  Wrote {tracker_fig}...")
+    print(f"  {_style('$', _DIM)} Wrote {_style(tracker_fig, _CYAN)}...")
 
 
   # Calculate the eccentricity from tracker data.
@@ -164,7 +191,7 @@ class Tracker:
     Median eccentricity of the good fits; None if there are none.
     """
     if self.tracker_data is None or len(self.tracker_data) < 2:
-      print("  Skipping eccentricity: needs both trackers!")
+      print(f"  {_style('$', _DIM)} Skipping eccentricity: needs both trackers!")
       return None
 
     co0, co1   = self.tracker_data[0], self.tracker_data[1]
@@ -201,7 +228,7 @@ class Tracker:
     ecc = [e for _, _, e, _, _, good in fits if good]
     res = float(np.median(ecc)) if ecc else None
     txt = f"{res:.5f} (min {min(ecc):.5f}, max {max(ecc):.5f})" if ecc else "no good fit"
-    print(f"  Eccentricity: {txt}")
+    print(f"  {_style('$', _DIM)} Eccentricity: {_style(txt, _BOLD)}")
 
     # Write the file.
     with open(output_path / f"{self.prefix}_eccentricity.txt", "w") as f:
@@ -223,7 +250,7 @@ class Tracker:
     ecc_fig = output_path / f"{self.prefix}_eccentricity.png"
     fig.savefig(ecc_fig, dpi=150)
     plt.close(fig)
-    print(f"  Wrote {ecc_fig}...")
+    print(f"  {_style('$', _DIM)} Wrote {_style(ecc_fig, _CYAN)}...")
 
     return res
 
@@ -247,6 +274,7 @@ class RefineTracker:
     level (int): Tracker 'reflevel'.
     """
     self.c, self.r, self.level = np.asarray(c, float), r, level
+
 
   # Whether a MeshBlock with bounds will be refined by tracker.
   def hits(self, lo: np.ndarray, hi: np.ndarray) -> bool:

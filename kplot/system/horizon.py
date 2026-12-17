@@ -14,9 +14,10 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 
 # KPlot utility.
-from kplot.utils.catalog import merge_segments, segment_files, load_file_segments
+from kplot.utils.catalog import merge_segments, segment_files, load_file, load_file_segments
 from kplot.utils.constants import MSUN_TO_MS
 from kplot.utils.plotting import COLORS, STYLE
+from kplot.utils.style import _style, _DIM, _CYAN
 
 
 # =============================================================
@@ -25,6 +26,7 @@ from kplot.utils.plotting import COLORS, STYLE
 # AthenaK file name (CHANGE if code changes convention).
 HORIZON_SUMMARY = "{jobname}.horizon_summary_{index}.txt"
 HORIZON_SHAPE   = "{jobname}.horizon_shape_{index}.txt"
+HORIZON_NCOLS   = 17
 
 
 # =============================================================
@@ -38,7 +40,8 @@ class HorizonFinder:
 
   def __init__(self, simpath: str,
                jobname: str, index: int = 0,
-               batchtools: bool = True) -> None:
+               batchtools: bool = True,
+               path: str | Path | None = None) -> None:
     """
     Initialize the HorizonFinder with the path to the horizon file.
 
@@ -47,7 +50,9 @@ class HorizonFinder:
     jobname (str): Name of the job.
     index   (int): Which CO object to use.
     batchtools (bool): Whether batchtools segments are present.
+    path       (str): Explicit horizon summary file (overrides the segments).
     """
+    self.path         = path
     self.batchtools   = batchtools
     self.simpath      = simpath
     self.jobname      = jobname
@@ -60,6 +65,23 @@ class HorizonFinder:
 
     # Load the data.
     self.load_horizon_data()
+
+
+  @classmethod
+  def from_file(cls, path: str | Path) -> "HorizonFinder":
+    """
+    Create a HorizonFinder from one horizon summary file.
+
+    Parameters:
+    path (str): Path to the horizon summary file.
+
+    Returns:
+    The HorizonFinder holding the data of this file.
+    """
+    path  = Path(path)
+    match = re.fullmatch(HORIZON_SUMMARY.format(jobname="(.+)", index=r"(\d+)"), path.name)
+    jobname, index = (match[1], int(match[2])) if match else (path.stem, 0)
+    return cls(str(path.parent), jobname, index, batchtools=False, path=path)
 
 
   @staticmethod
@@ -78,7 +100,7 @@ class HorizonFinder:
 
     # Find the headers.
     with open(path) as f:
-      headers = re.findall(r'\d+:([^\s]+)', f.readline())
+      headers = re.findall(r'\d+:(\S+?)(?=\d+:|\s|$)', f.readline())
       rows    = [l for l in f if not l.startswith('#') and len(l.split()) >= len(headers)]
       
     # Read the data.
@@ -93,6 +115,10 @@ class HorizonFinder:
     Returns:
     None.
     """
+    if self.path is not None:
+      self.horizon_data = load_file(self.path, self._read_horizon_file)
+      return
+
     name  = HORIZON_SUMMARY.format(jobname=self.jobname, index=self.index)
     self.horizon_data = load_file_segments(self.simpath, name, self._read_horizon_file,
                                            self.batchtools)
@@ -251,9 +277,12 @@ class HorizonFinder:
     None.
     """
     if self.horizon_data is None:
-      print(f"  Skipping horizon plot: no data!")
+      print(f"  {_style('$', _DIM)} Skipping horizon plot: no data!")
       return
     data = self.horizon_data
+    if len(data) != HORIZON_NCOLS:
+      print(f"  {_style('$', _DIM)} Skipping horizon plot: needs the {HORIZON_NCOLS}-column layout, found {len(data)} columns!")
+      return
     ylabs = [r"$M_\mathrm{irr}$", r"$\chi$", r"$r_\mathrm{min}$", 
              r"$\log_{10}|\langle\Theta\rangle\,M_\mathrm{irr}|$"]
     thor = (data["time"] - (merger_time or 0.0)) * MSUN_TO_MS
@@ -288,4 +317,4 @@ class HorizonFinder:
     horizon_fig = output_path / f"{self.prefix}_horizon_{self.index}_data.png"
     plt.savefig(horizon_fig, dpi=150)
     plt.close(fig)
-    print(f"  Wrote {horizon_fig}...")
+    print(f"  {_style('$', _DIM)} Wrote {_style(horizon_fig, _CYAN)}...")

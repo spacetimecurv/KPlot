@@ -23,6 +23,10 @@ Command line:
     kplot-volume-plot --outdir DIR [--figdir DIR]
 """
 
+# =============================================================
+# Modules.
+# =============================================================
+# Built-in libraries.
 import argparse
 import csv
 import glob
@@ -33,6 +37,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from pathlib import Path
 
+# Third-party libraries.
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -43,9 +48,15 @@ from matplotlib.patches import Patch
 from matplotlib.lines import Line2D
 from matplotlib.ticker import LogFormatterSciNotation, MaxNLocator
 
+# KPlot utility.
 from kplot.volume.disk import (JRHO_XBINS, JRHO_YBINS_TOP, JRHO_YBINS_BOT, JRHO_R_INT_KM,
                                 JRHO_THRESHOLD, JSPEC_UNIT)
+from kplot.utils.style import _style, _DIM, _BOLD
 
+
+# =============================================================
+# Defaults.
+# =============================================================
 HIST_QUANTITIES = [
     ("Ye", r"$Y_e$", False),
     ("entropy_kB", r"$s$  [$k_B$/baryon]", False),
@@ -140,6 +151,9 @@ PARKER_RHO_STYLES = ["dotted", "dashdot", "dashed", "solid"]
 PARKER_RHO_LEVELS = [1.0e9, 1.0e10, 1.0e11, 1.0e12]
 
 
+# =============================================================
+# Helpers.
+# =============================================================
 def find_snapshots(outdir: str, kind: str, ending: str) -> list[str]:
   """
   Snapshot ids for which a disk_<kind>_<snap>.<ending> file exists.
@@ -611,7 +625,7 @@ def plot_Q_spacetime(outdir: str, snaps: list[str], R: np.ndarray, outfile: str,
     rows.append(np.interp(np.log(R), np.log(r), q, left=np.nan, right=np.nan))
     times.append(load_time_ms(outdir, snap))
   if not rows:
-    print(f"  No {key} column in the profiles; skipping its spacetime diagram.")
+    print(f"  {_style('$', _DIM)} No {_style(key, _BOLD)} column in the profiles; skipping its spacetime diagram.")
     return
 
   order = np.argsort(times)
@@ -726,7 +740,7 @@ def plot_orbit_count(outdir: str, snaps: list[str], R: np.ndarray, outfile: str,
                           left=np.nan, right=np.nan))
     times.append(load_time_ms(outdir, snap))
   if len(rows) < 2:
-    print("  Fewer than two profiles with P_orb_ms; skipping the orbit count.")
+    print(f"  {_style('$', _DIM)} Fewer than two profiles with P_orb_ms; skipping the orbit count.")
     return
 
   order = np.argsort(times)
@@ -960,7 +974,7 @@ def plot_parker_spacetime(outdir: str, snaps: list[str], outfile: str) -> None:
     profs.append(load_profile(os.path.join(outdir, "parker", f"disk_parker_{snap}.csv")))
     times.append(load_time_ms(outdir, snap))
   if len(profs) < 2:
-    print("  Fewer than two Parker profiles; skipping Parker spacetime diagram.")
+    print(f"  {_style('$', _DIM)} Fewer than two Parker profiles; skipping Parker spacetime diagram.")
     return
 
   # Common r grid (the inner edge follows the moving excision radius).
@@ -1152,7 +1166,7 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
 
   if not no_histograms:
     snaps = find_snapshots(outdir, "histograms", "csv")
-    print(f"$ Plotting {len(snaps)} histogram frames...")
+    print(f"  {_style('$', _DIM)} Plotting {_style(len(snaps), _BOLD)} histogram frames...")
     ylim = hist_ylim(outdir, snaps)
     for snap in snaps:
       hist = load_histograms(os.path.join(outdir, "histograms", f"disk_histograms_{snap}.csv"))
@@ -1161,7 +1175,7 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
 
   if not no_jrho:
     snaps = find_snapshots(outdir, "jrho", "npz")
-    print(f"$ Plotting {len(snaps)} j-rho frames...")
+    print(f"  {_style('$', _DIM)} Plotting {_style(len(snaps), _BOLD)} j-rho frames...")
     for snap in snaps:
       hists = load_jrho(os.path.join(outdir, "jrho", f"disk_jrho_{snap}.npz"))
       j_mean = load_j_mean(outdir, snap)
@@ -1170,7 +1184,7 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
 
   if not no_slices:
     snaps = find_snapshots(outdir, "slices", "npz")
-    print(f"$ Plotting {len(snaps)} Q slice frames...")
+    print(f"  {_style('$', _DIM)} Plotting {_style(len(snaps), _BOLD)} Q slice frames...")
     for snap in snaps:
       sl = np.load(os.path.join(outdir, "slices", f"disk_slices_{snap}.npz"))
       outfile = os.path.join(figdir, "Q_slices", f"disk_Q_slices_{snap}.png")
@@ -1180,7 +1194,7 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
     # Slices from before the Gamma_bg analysis lack the Gbg_xz etc. keys.
     snaps = [s for s in find_snapshots(outdir, "slices", "npz")
              if "Gbg_xz" in np.load(os.path.join(outdir, "slices", f"disk_slices_{s}.npz")).files]
-    print(f"$ Plotting {len(snaps)} Parker slice frames...")
+    print(f"  {_style('$', _DIM)} Plotting {_style(len(snaps), _BOLD)} Parker slice frames...")
     for snap in snaps:
       sl = np.load(os.path.join(outdir, "slices", f"disk_slices_{snap}.npz"))
       outfile = os.path.join(figdir, "parker_xz", f"disk_parker_xz_{snap}.png")
@@ -1188,19 +1202,19 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
 
     snaps = sorted(re.search(r"disk_vprof_(.+)\.npz$", f).group(1)
                    for f in glob.glob(os.path.join(outdir, "parker", "disk_vprof_*.npz")))
-    print(f"$ Plotting {len(snaps)} vertical profile frames...")
+    print(f"  {_style('$', _DIM)} Plotting {_style(len(snaps), _BOLD)} vertical profile frames...")
     for snap in snaps:
       vp = np.load(os.path.join(outdir, "parker", f"disk_vprof_{snap}.npz"))
       outfile = os.path.join(figdir, "parker_vprof", f"disk_parker_vprof_{snap}.png")
       plot_parker_vprof(vp, snap, load_time_ms(outdir, snap), outfile)
 
-    print(f"$ Plotting Parker spacetime diagram...")
+    print(f"  {_style('$', _DIM)} Plotting Parker spacetime diagram...")
     plot_parker_spacetime(outdir, find_snapshots(outdir, "parker", "csv"),
                           os.path.join(figdir, "scalars", "disk_parker_spacetime.png"))
 
   if not no_profiles:
     snaps = find_snapshots(outdir, "profiles", "csv")
-    print(f"$ Plotting {len(snaps)} profile frames...")
+    print(f"  {_style('$', _DIM)} Plotting {_style(len(snaps), _BOLD)} profile frames...")
     ylim = profile_ylim(outdir, snaps)
     R = common_r_grid(outdir, snaps)
     for snap in snaps:
@@ -1213,7 +1227,7 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
         outfile = os.path.join(figdir, "mri_profiles", f"disk_mri_profiles_{snap}.png")
         plot_mri_profiles(raw, snap, load_time_ms(outdir, snap), outfile)
 
-    print(f"$ Plotting Q spacetime diagrams...")
+    print(f"  {_style('$', _DIM)} Plotting Q spacetime diagrams...")
     plot_Q_spacetime(outdir, snaps, R,
                      os.path.join(figdir, "scalars", "disk_Q_spacetime.png"))
     plot_Q_spacetime(outdir, snaps, R,
@@ -1224,13 +1238,13 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
                      os.path.join(figdir, "scalars", "disk_Qtot_spacetime.png"),
                      key="Q_tot_p50", qrange=Q_SLICE_RANGE,
                      label=r"median $Q_\mathrm{tot}$ (SM17)  ($\partial_R \Omega < 0$)")
-    print(f"$ Plotting orbit count...")
+    print(f"  {_style('$', _DIM)} Plotting orbit count...")
     plot_orbit_count(outdir, snaps, R, os.path.join(figdir, "scalars", "disk_orbits.png"),
                      r_mark=r_butterfly)
 
   if not no_scalars:
     snaps = find_snapshots(outdir, "scalars", "json")
-    print(f"$ Plotting scalar evolution...")
+    print(f"  {_style('$', _DIM)} Plotting scalar evolution...")
     d = defaultdict(list)
     for snap in snaps:
       scal = Path(outdir) / "scalars" / f"disk_scalars_{snap}.json"
@@ -1260,7 +1274,7 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
       for key in FIELD_GEOMETRY_KEYS:
         g[key].append(data["disk"].get(key, [np.nan] * 5 if key.endswith("_pct") else np.nan))
     if g:
-      print(f"$ Plotting field geometry...")
+      print(f"  {_style('$', _DIM)} Plotting field geometry...")
       plot_field_geometry(g, os.path.join(figdir, "scalars", "disk_field_geometry.png"))
 
     # Disk/bulk averaged field strengths; older scalars lack these keys.
@@ -1274,18 +1288,21 @@ def plot_all(outdir: str, figdir: str, no_histograms: bool = False, no_profiles:
       for key in keys:
         b[key].append(data["disk"][key])
     if b:
-      print(f"$ Plotting averaged field strengths...")
+      print(f"  {_style('$', _DIM)} Plotting averaged field strengths...")
       plot_B_avg(b, os.path.join(figdir, "scalars", "disk_B_avg.png"))
 
   if not no_spectra:
     snaps = find_spectrum_snapshots(outdir)
-    print(f"$ Plotting {len(snaps)} spectrum frames...")
+    print(f"  {_style('$', _DIM)} Plotting {_style(len(snaps), _BOLD)} spectrum frames...")
     for snap in snaps:
       time, k, spectra = load_spectrum(os.path.join(outdir, "spectra", f"spectrum_{snap}.txt"))
       outfile = os.path.join(figdir, "spectra", f"spectrum_{snap}.png")
       plot_spectrum(k, spectra, snap, time, outfile)
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the volume plots.

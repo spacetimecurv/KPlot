@@ -1,10 +1,17 @@
 """Per-snapshot process pool shared by the analyses."""
 
+
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 from multiprocessing import Pool, cpu_count
 from typing import Callable
 
 
+# =============================================================
+# Parallel processing helpers.
+# =============================================================
 def default_workers() -> int:
   """
   Determine the default number of workers.

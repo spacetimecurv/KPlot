@@ -1,5 +1,8 @@
 """List the checkpoints of a simulation or compute quantities from them."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Import necessary standard libaries.
 import argparse
 import glob
@@ -16,6 +19,10 @@ import numpy as np
 from kplot.utils.bin3d import par, parse_par_dump
 from kplot.utils.catalog import find_segments
 
+
+# =============================================================
+# Defaults (CHANGE if .rst changes).
+# =============================================================
 # Keep these numbers consistent with .rst structure.
 SIZEOF_REGIONSIZE = 9 * 8
 SIZEOF_REGIONINDCS = 19 * 4
@@ -23,9 +30,10 @@ SIZEOF_RNG_STATE = 296
 NZ4C = 22
 NADM = 17
 
-# ======================================================================
+
+# =============================================================
 # Find checkpoints and list them.
-# ======================================================================
+# =============================================================
 def _nfluid(pars: dict, block: str) -> int | None:
   """Number of conserved variables of <hydro>/<mhd>, or None without the block."""
   if block not in pars:
@@ -201,9 +209,10 @@ def list_checkpoints(simpath: str, batchtools: bool = True) -> None:
       print("  %-24s  t = %14.6f  dt = %11.4e  cycle = %9d"
             % (os.path.basename(path), time, dt, cycle))
 
-# ======================================================================
+
+# =============================================================
 # Compute stuff from restarts (general infrastructure).
-# ======================================================================
+# =============================================================
 def _compute_chunk_from_checkpoint(args: tuple) -> np.ndarray:
   """Pool worker: per-block rows of one quantity for a chunk of MeshBlocks."""
   path, name, gids, L = args
@@ -281,9 +290,10 @@ def run_compute_from_checkpoints(simpath: str, batchtools: bool, name: str, npro
       print("  %-24s  t = %14.6f  (%.0fs)"
             % (os.path.basename(path), res["time"], _time.time() - t0))
 
-# ======================================================================
+
+# =============================================================
 # Separate computation functions.
-# ======================================================================
+# =============================================================
 # For new computations add a XXX_block and XXX_reduce function, similar 
 # to the already existing ones.
 def read_block(fd: int, L: dict, gid: int, names) -> dict:
@@ -373,9 +383,10 @@ def divb_reduce(L: dict, rows: np.ndarray) -> dict:
               worst_level=int(L["level"][ib]), worst_x1min=L["xmin"][ib, 0],
               worst_x2min=L["xmin"][ib, 1], worst_x3min=L["xmin"][ib, 2])
 
-# ======================================================================
+
+# =============================================================
 # Collect computation functions (and helpers).
-# ======================================================================
+# =============================================================
 # To add new computations, one needs to define a
 # XXX_block and XXX_reduce function above and add that
 # with a key, and the record sections it reads, to COMPUTE.
@@ -386,6 +397,9 @@ def _fmt(v) -> str:
   return "%d" % v if isinstance(v, (int, np.integer)) else "%.6e" % v
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> int:
   """
   Command-line entry point of kplot-checkpoints.

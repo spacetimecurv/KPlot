@@ -1,5 +1,15 @@
 """Unit conventions and conversion."""
 
+# =============================================================
+# Modules.
+# =============================================================
+# KPlot utility.
+from kplot.utils.style import _style, _BOLD, _DIM
+
+
+# =============================================================
+# Units class.
+# =============================================================
 # Define the Units class.
 class Units:
   """
@@ -45,6 +55,7 @@ class Units:
     self.temperature = temperature
     self.chemical_potential = chemical_potential
 
+
   # Conversion between length of one Unit system with another.
   def length_conversion(self, b: "Units") -> float:
     """
@@ -57,6 +68,7 @@ class Units:
     Conversion factor.
     """
     return b.length / self.length
+
 
   # Conversion between time of one Unit system with another.
   def time_conversion(self, b: "Units") -> float:
@@ -71,6 +83,7 @@ class Units:
     """
     return b.time / self.time
 
+
   # Conversion between velocity of one Unit system with another.
   def velocity_conversion(self, b: "Units") -> float:
     """
@@ -83,6 +96,7 @@ class Units:
     Conversion factor.
     """
     return (b.length / self.length) * (self.time / b.time)
+
 
   # Conversion between density of one Unit system with another.
   def density_conversion(self, b: "Units") -> float:
@@ -97,6 +111,7 @@ class Units:
     """
     return b.density / self.density
 
+
   # Conversion between mass of one Unit system with another.
   def mass_conversion(self, b: "Units") -> float:
     """
@@ -109,6 +124,7 @@ class Units:
     Conversion factor.
     """
     return b.mass / self.mass
+
 
   # Conversion between mass density of one Unit system with another.
   def mass_density_conversion(self, b: "Units") -> float:
@@ -123,6 +139,7 @@ class Units:
     """
     return (b.density / self.density) * (b.mass / self.mass)
 
+
   # Conversion between energy of one Unit system with another.
   def energy_conversion(self, b: "Units") -> float:
     """
@@ -135,6 +152,7 @@ class Units:
     Conversion factor.
     """
     return b.energy / self.energy
+
 
   # Conversion between energy density of one Unit system with another.
   def energy_density_conversion(self, b: "Units") -> float:
@@ -149,6 +167,7 @@ class Units:
     """
     return (b.density / self.density) * (b.energy / self.energy)
 
+
   # Conversion between pressure of one Unit system with another.
   def pressure_conversion(self, b: "Units") -> float:
     """
@@ -161,6 +180,7 @@ class Units:
     Conversion factor.
     """
     return b.pressure / self.pressure
+
 
   # Conversion between temperature of one Unit system with another.
   def temperature_conversion(self, b: "Units") -> float:
@@ -175,6 +195,7 @@ class Units:
     """
     return b.temperature / self.temperature
 
+
   # Conversion between chemical potential of one Unit system with another.
   def chemical_potential_conversion(self, b: "Units") -> float:
     """
@@ -188,6 +209,7 @@ class Units:
     """
     return b.chemical_potential / self.chemical_potential
 
+
   # Function to print the current unit system.
   def print_units(self) -> None:
     """
@@ -196,21 +218,22 @@ class Units:
     Returns:
     None.
     """
-    print(f"=============== {self.unit_system} ===============")
-    print(f"$ Speed of light: {self.c}")
-    print(f"$ Gravitational constant: {self.G}")
-    print(f"$ Boltzmann constant: {self.kb}")
-    print(f"$ Solar mass: {self.Msun}")
-    print(f"$ Temperature: {self.MeV}\n")
-    print(f"$ Length scale: {self.length}")
-    print(f"$ Time scale: {self.time}")
-    print(f"$ Density scale: {self.density}")
-    print(f"$ Mass scale: {self.mass}")
-    print(f"$ Energy scale: {self.energy}")
-    print(f"$ Pressure scale: {self.pressure}")
-    print(f"$ Temperature scale: {self.temperature}")
-    print(f"$ Chemical potential scale: {self.chemical_potential}")
+    print(f"  ---------------- {_style(self.unit_system, _BOLD)} ----------------")
+    print(f"  {_style('$', _DIM)} Speed of light: {self.c}")
+    print(f"  {_style('$', _DIM)} Gravitational constant: {self.G}")
+    print(f"  {_style('$', _DIM)} Boltzmann constant: {self.kb}")
+    print(f"  {_style('$', _DIM)} Solar mass: {self.Msun}")
+    print(f"  {_style('$', _DIM)} Temperature: {self.MeV}\n")
+    print(f"  {_style('$', _DIM)} Length scale: {self.length}")
+    print(f"  {_style('$', _DIM)} Time scale: {self.time}")
+    print(f"  {_style('$', _DIM)} Density scale: {self.density}")
+    print(f"  {_style('$', _DIM)} Mass scale: {self.mass}")
+    print(f"  {_style('$', _DIM)} Energy scale: {self.energy}")
+    print(f"  {_style('$', _DIM)} Pressure scale: {self.pressure}")
+    print(f"  {_style('$', _DIM)} Temperature scale: {self.temperature}")
+    print(f"  {_style('$', _DIM)} Chemical potential scale: {self.chemical_potential}")
     print("Done.\n")
+
 
   # CGS unit system (G from CODATA 2018).
   @staticmethod
@@ -231,6 +254,7 @@ class Units:
       1.0, 1.0, 1.0, 1.0,
       1.0, 1.0, 1.0, 1.0
     )
+
 
   # Gemetric solar unit system.
   @staticmethod
@@ -260,6 +284,7 @@ class Units:
       cgs.kb / cgs.MeV,
       cgs.kb / cgs.MeV
     )
+
 
   # MKS unit system.
   @staticmethod
@@ -293,7 +318,10 @@ CGS = Units.CGS()
 MKS = Units.MKS()
 GEOMETRIC_SOLAR = Units.GeometricSolar()
 
-# ****************** ATHENAK UNIT CONVENTIONS **********************
+
+# =============================================================
+# AthenaK_Units class.
+# =============================================================
 class AthenaK_Units:
   """
   A class defining AthenaK units.
@@ -356,6 +384,7 @@ class AthenaK_Units:
 
     # Average neutrino energy E/N: code ratio (km^-2)/(fm^-3) -> MeV
     self.CODE2MEV_AVGENE = self.GK2NGS_ENEDENS / self.CODE2NGS_NUMDENS  # ~ 7.556e5
+
 
   # Explicit conversion functions.
   def conv_dens(self, val: float, units: str = 'cgs') -> float:

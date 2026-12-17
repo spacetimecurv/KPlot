@@ -13,7 +13,6 @@ from . import horizon
 from . import meshblocks
 from . import parfile
 from . import plotter
-from . import seriesplot
 from . import tracker
 from . import units
 from . import waveforms
@@ -26,7 +25,6 @@ __all__ = [
   "meshblocks",
   "parfile",
   "plotter",
-  "seriesplot",
   "tracker",
   "units",
   "waveforms",

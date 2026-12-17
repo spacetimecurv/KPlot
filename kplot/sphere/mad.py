@@ -40,16 +40,28 @@ Command line:
     kplot-sphere-mad --output-dir DIR --radius 25 --plot-only --horizon-file F ...
 """
 
+# =============================================================
+# Modules.
+# =============================================================
+# Built-in libraries.
 import os
 
+# Third-party libraries.
 import numpy as np
 
-from ..utils.cli import require_sph, sphere_parser
-from ..utils.constants import CODE_POWER_CGS, MSUN_TO_MS, MSUN_TO_S
-from ..utils.grmhd import fluid, sqrt_det
-from ..utils.plotting import savefig, time_axis
-from ..utils.surface import Surface, run, save_centers
+# KPlot utility.
+from kplot.system.horizon import HorizonFinder
+from kplot.utils.cli import require_sph, sphere_parser
+from kplot.utils.constants import CODE_POWER_CGS, MSUN_TO_MS, MSUN_TO_S
+from kplot.utils.grmhd import fluid, sqrt_det
+from kplot.utils.plotting import savefig, time_axis
+from kplot.utils.surface import Surface, run, save_centers
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
+
+# =============================================================
+# Defaults.
+# =============================================================
 DEFAULT_RADII = (25.0, 50.0, 100.0)
 DEFAULT_JOBNAME = "bns"
 DEFAULT_T_AVG_MS = 5.0
@@ -68,6 +80,9 @@ NDAF_MDOT_RANGE = (0.01, 1.0)   # [M_sun/s]
 COLUMNS = ('Mdot', 'Mdot_in', 'Mdot_out', 'Phi', 'Phi_N', 'Phi_S')
 
 
+# =============================================================
+# Helpers.
+# =============================================================
 def _tag(radius: float) -> str:
   """
   Radius as used in the output file names.
@@ -81,10 +96,9 @@ def _tag(radius: float) -> str:
   return f'{radius:g}'
 
 
-# ===================================================================
-# Main analysis
-# ===================================================================
-
+# =============================================================
+# Compute.
+# =============================================================
 def _compute(s: Surface, ctx: None) -> dict:
   """
   Accretion rates and magnetic fluxes through the surface.
@@ -112,6 +126,9 @@ def _compute(s: Surface, ctx: None) -> dict:
   }
 
 
+# =============================================================
+# Analyze.
+# =============================================================
 def analyze(sph_dirs: list[str], output_dir: str, radii: list[float] = DEFAULT_RADII,
             jobname: str = DEFAULT_JOBNAME, n_workers: int | None = None) -> None:
   """
@@ -147,17 +164,16 @@ def analyze(sph_dirs: list[str], output_dir: str, radii: list[float] = DEFAULT_R
                       'Heaviside-Lorentz B)\n'
                       'time  Mdot(net, >0 inflow)  Mdot_in  Mdot_out  '
                       'Phi(=1/2 int|sqrt(g)B^r|dA)  Phi_N  Phi_S')
-    print(f'r = {radius:g}: {len(rows)} snapshots, '
+    print(f'  {_style("$", _DIM)} r = {radius:g}: {_style(len(rows), _BOLD)} snapshots, '
           f'peak Mdot = {rows[:, 1].max():.4e}, peak Phi = {rows[:, 4].max():.4e} '
           f'(code units) -> {path}')
 
-  print(f'All outputs saved to {output_dir}')
+  print(f'  {_style("$", _DIM)} All outputs saved to {_style(output_dir, _CYAN)}')
 
 
-# ===================================================================
-# Derived quantities and plots
-# ===================================================================
-
+# =============================================================
+# Derived quantities and plotting.
+# =============================================================
 def load_bh_mass(horizon_file: str) -> tuple[np.ndarray, np.ndarray]:
   """
   Black hole mass history from an AthenaK horizon summary, valid rows only.
@@ -168,8 +184,8 @@ def load_bh_mass(horizon_file: str) -> tuple[np.ndarray, np.ndarray]:
   Returns:
   (time, M_BH) [M_sun].
   """
-  data = np.loadtxt(horizon_file, comments='#')
-  t, m = data[:, 1], data[:, 2]
+  data = HorizonFinder.from_file(horizon_file).horizon_data
+  t, m = data['time'], data['mass']
   keep = np.isfinite(m) & (m > 0)
   t, m = t[keep], m[keep]
   t, first = np.unique(t, return_index=True)
@@ -310,7 +326,7 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
   t_bh = m_bh_hist = None
   if m_bh is None:
     t_bh, m_bh_hist = load_bh_mass(horizon_file)
-    print(f'  M_BH from {horizon_file}: {m_bh_hist[0]:.4f} -> {m_bh_hist[-1]:.4f} M_sun')
+    print(f'  {_style("$", _DIM)} M_BH from {_style(horizon_file, _CYAN)}: {m_bh_hist[0]:.4f} -> {m_bh_hist[-1]:.4f} M_sun')
 
   lnu = None
   if lnu_file is not None:
@@ -321,7 +337,7 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
       t_nu, first = np.unique(d[:, 0], return_index=True)
       lnu = (t_nu, d[first, 1])
     else:
-      print(f'  No neutrino luminosity at {lnu_file}; skipping eta.')
+      print(f'  {_style("$", _DIM)} No neutrino luminosity at {_style(lnu_file, _CYAN)}; skipping eta.')
 
   if t_min is None:
     t_min = t_merger
@@ -331,13 +347,13 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
   for radius in sorted(set(float(r) for r in radii)):
     mad = _load_mad(output_dir, radius)
     if mad is None:
-      print(f'  No mad_r{_tag(radius)}.txt in {output_dir}; skipping r = {radius:g}.')
+      print(f'  {_style("$", _DIM)} No mad_r{_tag(radius)}.txt in {_style(output_dir, _CYAN)}; skipping r = {radius:g}.')
       continue
     if t_min is not None:
       keep = mad['time'] >= t_min
       mad = {k: v[keep] for k, v in mad.items()}
     if len(mad['time']) == 0:
-      print(f'  r = {radius:g}: no snapshot after t_min; skipping.')
+      print(f'  {_style("$", _DIM)} r = {radius:g}: no snapshot after t_min; skipping.')
       continue
     d = derive(mad, radius, t_bh, m_bh_hist, m_bh, lnu, lnu_radius, t_avg)
     derived[radius] = d
@@ -353,14 +369,14 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
                       'time[Msun]  M_BH[Msun]  <Mdot>[Msun/s]  phi_HL  phi_G  '
                       'phi_G(<Mdot_in>)  <L_nu>[erg/s]  eta=L_nu/(Mdot c^2)')
     with np.errstate(invalid='ignore'):
-      print(f'  r = {radius:g}: median <Mdot> = {np.nanmedian(d["Mdot_Msun_s"]):.3g} '
+      print(f'  {_style("$", _DIM)} r = {radius:g}: median <Mdot> = {np.nanmedian(d["Mdot_Msun_s"]):.3g} '
             f'M_sun/s, median phi_G = {np.nanmedian(d["phi_G"]):.3g}, max phi_G = '
             f'{np.nanmax(d["phi_G"]) if np.isfinite(d["phi_G"]).any() else np.nan:.3g}, '
             f'median eta = {np.nanmedian(d["eta"]) if np.isfinite(d["eta"]).any() else np.nan:.3g}'
             f' -> {path}')
 
   if not derived:
-    print('  Nothing to plot.')
+    print(f'  {_style("$", _DIM)} Nothing to plot.')
     return
 
   t_ms, xlabel = time_axis(t_merger)
@@ -431,6 +447,9 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
   savefig(fig, os.path.join(output_dir, 'fig_eta_mdot.png'), tight=False)
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the MAD analysis.

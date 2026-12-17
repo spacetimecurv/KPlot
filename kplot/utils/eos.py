@@ -1,5 +1,8 @@
 """PyCompOSE HDF5 EOS tables."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Third-party libraries.
 import h5py
 import numpy as np
@@ -8,6 +11,10 @@ from scipy.interpolate import RegularGridInterpolator
 # Plot-tools utility.
 from athplot.utils.units import conv_dens, cactus, cgs
 
+
+# =============================================================
+# Defaults.
+# =============================================================
 # Neutron mass, needed table fields, and chunk size for efficient 3D
 # processing.
 MN_MEV     = 939.56535                 # neutron mass, must match the table's `mn` scalar
@@ -15,6 +22,9 @@ EOS_FIELDS = ("Q1", "Q2", "Q7", "cs2")
 EOS_CHUNK  = 4_000_000                 # points per interpolation chunk
 
 
+# =============================================================
+# Helpers.
+# =============================================================
 def load_eos(path: str) -> dict:
   """
   Load a PyCompOSE HDF5 table and build enthalpy interpolators.
@@ -75,6 +85,9 @@ def enthalpy(eos: dict, dens: np.ndarray, ye: np.ndarray, temperature: np.ndarra
   return h.reshape(np.shape(dens))
 
 
+# =============================================================
+# EOSTable class.
+# =============================================================
 class EOSTable:
   """
   Load a PyCompOSE HDF5 table and build interpolators for 3D dumps.
@@ -120,6 +133,7 @@ class EOSTable:
       np.stack((Q1, Q2, Q7, cs2), axis=-1),
       method='linear', bounds_error=False, fill_value=None,
     )
+
 
   def interpolate(self, log_nb, ye, log_t, chunk=EOS_CHUNK):
     """Interpolate Q1, Q2, Q7 and cs2 at the given points."""

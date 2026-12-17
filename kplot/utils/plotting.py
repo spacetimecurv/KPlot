@@ -1,15 +1,20 @@
 """Small plotting helpers shared by the analysis scripts."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 from typing import Callable
 import shutil
 
-# Third-party libraries.
-import matplotlib as mpl
-
 # KPlot utility.
-from .constants import MSUN_TO_MS
+from kplot.utils.constants import MSUN_TO_MS
+from kplot.utils.style import _style, _DIM, _CYAN
 
+
+# =============================================================
+# Plotting style.
+# =============================================================
 # Shared colors.
 COLORS = ['#66C2A5', '#D55E00', '#3B82F6', '#F2A69B', '#E76F51',
           '#A7C7E7', '#00796B', '#009E73', '#E69F00', '#F0A860']
@@ -34,6 +39,10 @@ STYLE = {
 
 }
 
+
+# =============================================================
+# Plotting helpers.
+# =============================================================
 def time_axis(t_merger: float = None) -> tuple[Callable, str]:
   """
   (t [M_sun] -> plot time [ms], x label), relative to t_merger if given.
@@ -67,4 +76,4 @@ def savefig(fig, path: str, tight: bool = True) -> None:
     fig.tight_layout()
   fig.savefig(path, dpi=150, bbox_inches='tight')
   plt.close(fig)
-  print(f'Saved {path}')
+  print(f'  {_style("$", _DIM)} Saved {_style(path, _CYAN)}...')

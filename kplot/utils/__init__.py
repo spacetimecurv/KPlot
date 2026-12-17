@@ -8,7 +8,7 @@
 - ``sph``        - reading sph surface dumps
 - ``quadrature`` - surface and time integrals
 - ``surface``    - generic per-snapshot function for sph analyses
-- ``bin3d``      - bin dumps, tracker and horizon files
+- ``bin3d``      - bin dumps and tracker position lookup
 - ``cli``        - shared command-line options
 - ``plotting``   - time axis and figure saving
 """

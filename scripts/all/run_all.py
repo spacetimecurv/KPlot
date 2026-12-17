@@ -11,13 +11,11 @@ with a fixed layout.
 # Built-in libraries.
 import configparser
 from pathlib import Path
-from collections import defaultdict
 
 # Third-party libraries.
 from watpy.wave.gwutils import ret_time
 
 # KPlot utility.
-from kplot.sphere.mergertime import merger_time 
 from kplot.system.history import History
 from kplot.system.horizon import HorizonFinder
 from kplot.system.plotter import SystemPlotter

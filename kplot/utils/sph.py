@@ -6,18 +6,28 @@ stored with the radius varying fastest, then theta, then phi; every field is a
 big-endian float32 block, so single fields are read without touching the rest.
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import os
 
 # Third-party libaries.
 import numpy as np
 
+
+# =============================================================
+# Sphere finder tolerances.
+# =============================================================
 # A stored surface counts as the requested radius when it lies within this distance
 # [M_sun].
 RADIUS_TOL = 0.05
 CENTER_TOL = 0.5
 
 
+# =============================================================
+# Reader helpers.
+# =============================================================
 def read_header(path: str) -> dict:
   """
   Parse the `key=value` metadata AthenaK writes on the second line.
@@ -93,6 +103,9 @@ def read_layout(path: str) -> dict:
   return out
 
 
+# =============================================================
+# SphDump class.
+# =============================================================
 class SphDump:
   """
   One sph dump. Fields are read on first access.
@@ -126,6 +139,7 @@ class SphDump:
   def center(self) -> np.ndarray:
     return np.array([self.xc, self.yc, self.zc])
 
+
   def field(self, name: str) -> np.ndarray:
     """
     Field on all surfaces.
@@ -143,6 +157,7 @@ class SphDump:
           raw.astype(np.float32).reshape(self.nphi, self.ntheta, self.nradii), -1, 0)
     return self._cache[name]
 
+
   def shell(self, name: str, iradius: int = 0) -> np.ndarray:
     """
     Field on one surface.
@@ -157,6 +172,9 @@ class SphDump:
     return self.field(name)[iradius]
 
 
+# =============================================================
+# Shell class.
+# =============================================================
 class Shell:
   """
   One extraction surface of an sph dump, however many surfaces the file holds.
@@ -182,6 +200,7 @@ class Shell:
     self.theta = self._data.theta
     self.phi = self._data.phi
     self.field_names = self._data.field_names
+
 
   def shell(self, var: str) -> np.ndarray:
     """

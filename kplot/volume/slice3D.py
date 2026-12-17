@@ -6,6 +6,9 @@ Every 3D output block is sliced on its own and tagged by its id (without a trail
 given, where a block id selects all fields of that block.
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import argparse
 import os
@@ -14,16 +17,17 @@ import os
 import numpy as np
 
 # KPlot utility.
-from kplot.utils.bin3d import load_tracker, read_binary, slice_cells, tracker_center
+from kplot.system.tracker import Tracker
+from kplot.utils.bin3d import read_binary, slice_cells, tracker_center
 from kplot.utils.catalog import dump_dirs, scan
 from kplot.utils.memory import peak_rss_gb, reset_peak_rss
 from kplot.utils.parallel import default_workers, pool_map
+from kplot.utils.style import _style, _DIM, _BOLD
 
 
-# ======================================================================
-# MULTIPROCESS WORKER
-# ======================================================================
-
+# =============================================================
+# Multiprocess worker.
+# =============================================================
 # Per-worker state.
 _W_TRACKER = None
 
@@ -33,7 +37,7 @@ def _init_worker(tracker: dict | None) -> None:
   Pool initializer: store the tracker data.
 
   Parameters:
-  tracker (dict): Tracker data from load_tracker, or None.
+  tracker (dict): Tracker data of one object, or None.
   
   Returns:
   None.
@@ -131,7 +135,7 @@ def _slice_snapshot(task: tuple) -> None:
   # Print memory diagnostics (optional).
   if print_memory:
     nbytes = sum(a.nbytes for v in fd["var_names"] for a in fd["mb_data"][v])
-    print(f"$ [pid {os.getpid()}] {tag} {snap:05d}: {fd['n_mbs']} blocks, "
+    print(f"{_style('$', _DIM)} [pid {os.getpid()}] {_style(tag, _BOLD)} {snap:05d}: {fd['n_mbs']} blocks, "
           f"read {nbytes / 1024**3:.2f} GB, peak RSS {peak_rss_gb():.2f} GB", flush=True)
 
   
@@ -191,21 +195,24 @@ def slice_all(simpath: str, batchtools: bool, fields: list = None, jobname: str 
       if overwrite or not done:
         tasks.append((tag, file, entry["fields"], snap, stamps[snap][1], half_width, npts,
                       center, outdir, print_memory))
-    print(f"$ {tag}: {len(entry['files'])} dumps, fields {', '.join(entry['fields'])}")
+    print(f"{_style('$', _DIM)} {_style(tag, _BOLD)}: {_style(len(entry['files']), _BOLD)} dumps, fields {', '.join(entry['fields'])}")
 
   if not tasks:
-    print("$ Nothing left to do.")
+    print(f"{_style('$', _DIM)} Nothing left to do.")
     return
 
   os.makedirs(outdir, exist_ok=True)
 
   # Initializer arguments and pool map.
-  init_args = (load_tracker(tracker) if tracker is not None else None,)
-  print(f"$ Slicing {len(tasks)} frames...")
+  init_args = (Tracker.from_file(tracker).tracker_data[0] if tracker is not None else None,)
+  print(f"{_style('$', _DIM)} Slicing {_style(len(tasks), _BOLD)} frames...")
   pool_map(_slice_snapshot, tasks, n_workers or default_workers(),
            initializer=_init_worker, initargs=init_args, progress=True)
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   CLI wrapper for the slicing routines.

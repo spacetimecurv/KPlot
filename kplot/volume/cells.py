@@ -7,6 +7,9 @@ the grid is only needed for gradients and plane samples, which `AmrGrid` and `Sp
 provide with the same interface.
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 from dataclasses import dataclass
 
@@ -20,6 +23,9 @@ from kplot.utils.catalog import Snapshot
 from kplot.utils.sph import CENTER_TOL, SphDump, dup_correction
 
 
+# =============================================================
+# Cells class.
+# =============================================================
 @dataclass
 class Cells:
   """
@@ -55,6 +61,9 @@ class Cells:
   ncells_total: int
 
 
+# =============================================================
+# AmrGrid class.
+# =============================================================
 class AmrGrid:
   """
   Meshblock grid of a 3D bin dump, restricted to the kept cells `sel`.
@@ -63,6 +72,7 @@ class AmrGrid:
   def __init__(self, geom: np.ndarray, nx: tuple, sel: np.ndarray, dx: tuple) -> None:
     self.geom, self.nx, self.sel, self.dx = geom, nx, sel, dx
     self.ncells = len(geom) * nx[0] * nx[1] * nx[2]
+
 
   def gradient(self, q: np.ndarray, axes: str = 'xyz', smooth: int = 1) -> dict:
     """
@@ -88,6 +98,7 @@ class AmrGrid:
       out[a] = (np.gradient(full, axis=3 - i) / self.dx[i][:, None, None, None]).reshape(-1)[self.sel]
     return out
 
+
   def plane(self, axes: tuple, fixed: float, ca: np.ndarray, cb: np.ndarray) -> np.ndarray:
     """
     Index into the kept cells of the cell holding each point (ca, cb) on axes[2] = fixed.
@@ -98,6 +109,9 @@ class AmrGrid:
     return slice_cells(self.geom, self.nx, self.sel, axes, fixed, ca, cb)
 
 
+# =============================================================
+# SphGrid class.
+# =============================================================
 class SphGrid:
   """
   Spherical grid (radius, phi, theta) of an sph volume, restricted to the kept cells `sel`.
@@ -112,6 +126,7 @@ class SphGrid:
     self.theta_edges = _theta_edges(theta)
     ir, ip, it = np.unravel_index(sel, self.shape)
     self._r, self._th, self._ph = radii[ir], theta[it], phi[ip]
+
 
   def gradient(self, q: np.ndarray, axes: str = 'xyz', smooth: int = 1) -> dict:
     """
@@ -141,6 +156,7 @@ class SphGrid:
             'y': lambda: st * sp * d_r + ct * sp * d_t + cp * d_p,
             'z': lambda: ct * d_r - st * d_t}
     return {a: comp[a]() for a in axes}
+
 
   def plane(self, axes: tuple, fixed: float, ca: np.ndarray, cb: np.ndarray) -> np.ndarray:
     """

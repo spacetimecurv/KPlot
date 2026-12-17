@@ -4,6 +4,9 @@ Spectra analysis for a post-merger disk from an AthenaK BHNS 3D snapshot.
 Needs the fields in FIELDS from 3D bin dumps of any output block (e.g. mhd_w_bcc).
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import os
 import argparse
@@ -13,23 +16,32 @@ import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
 # KPlot utility.
-from kplot.utils.bin3d import block_cell_geometry, load_tracker, tracker_center
+from kplot.system.tracker import Tracker
+from kplot.utils.bin3d import block_cell_geometry, tracker_center
 from kplot.utils.catalog import dump_dirs, find, scan
 from kplot.utils.parallel import default_workers, pool_map
 from kplot.volume.cells import read_blocks
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
+
+# =============================================================
+# Fields.
+# =============================================================
 FIELDS = ('dens', 'velx', 'vely', 'velz', 'bcc1', 'bcc2', 'bcc3')
 
 # Per-worker state.
 _W_TRACKER = None
 
 
+# =============================================================
+# Multiprocess worker.
+# =============================================================
 def _init_spectra_worker(tracker: dict | None) -> None:
   """
   Pool initializer: store the tracker data.
 
   Parameters:
-  tracker (dict): Tracker data from load_tracker, or None.
+  tracker (dict): Tracker data of one object, or None.
 
   Returns:
   None.
@@ -284,20 +296,20 @@ def analyze(args: argparse.Namespace) -> None:
   if not args.overwrite:
     done = [s for s in snaps if os.path.exists(spectrum_path(args.outdir, s.tag))]
     if done:
-      print(f"$ Skipping {len(done)} snapshots already in {args.outdir} (--overwrite to redo)")
+      print(f"  {_style('$', _DIM)} Skipping {_style(len(done), _BOLD)} snapshots already in {_style(args.outdir, _CYAN)} (--overwrite to redo)")
       snaps = [s for s in snaps if s not in done]
     if not snaps:
-      print("$ Nothing left to do.")
+      print(f"  {_style('$', _DIM)} Nothing left to do.")
       return
 
   # Load the tracker file, if given.
-  tracker = load_tracker(args.tracker) if args.tracker is not None else None
+  tracker = Tracker.from_file(args.tracker).tracker_data[0] if args.tracker is not None else None
 
   # Prepare the worker arguments.
   n_workers = args.n_workers or default_workers()
   worker_args = [(snap, args.target_dx, args.win_radius, args.outdir, args.center)
                  for snap in snaps]
-  print(f"$ Processing {len(worker_args)} snapshots with n_worker={n_workers}...")
+  print(f"  {_style('$', _DIM)} Processing {_style(len(worker_args), _BOLD)} snapshots with n_worker={_style(n_workers, _BOLD)}...")
 
   # Make directories.
   os.makedirs(os.path.join(args.outdir, "spectra"), exist_ok=True)
@@ -307,15 +319,12 @@ def analyze(args: argparse.Namespace) -> None:
            initializer=_init_spectra_worker, initargs=(tracker,), progress=True)
 
 
-# ======================================================================
-# Main
-# ======================================================================
-def main(argv: list[str] | None = None) -> None:
+# =============================================================
+# Main.
+# =============================================================
+def main() -> None:
   """
   Command-line entry point of the spectra analysis.
-
-  Parameters:
-  argv (list[str]): Command-line arguments (default: sys.argv).
 
   Returns:
   None.

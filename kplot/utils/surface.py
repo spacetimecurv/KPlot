@@ -15,6 +15,9 @@ Dumps are found by the fields they hold (see kplot.utils.catalog), so the lapse 
 come from a `z4c_alpha` or a `z4c_gauge` output block alike.
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import os
 from typing import Any, Callable
@@ -23,19 +26,24 @@ from typing import Any, Callable
 import numpy as np
 
 # KPlot utility.
-from .catalog import GAUGE, MAGNETIC, METRIC, find, scan
-from .parallel import pool_map
-from .quadrature import calc_ur, calc_uphi, get_riemann_weights
-from .sph import CENTER_TOL, Shell, SphDump, dup_correction
+from kplot.utils.catalog import GAUGE, MAGNETIC, METRIC, find, scan
+from kplot.utils.parallel import pool_map
+from kplot.utils.quadrature import calc_ur, calc_uphi, get_riemann_weights
+from kplot.utils.sph import CENTER_TOL, Shell, SphDump, dup_correction
+from kplot.utils.style import _style, _DIM, _BOLD
 
+
+# =============================================================
+# Fields.
+# =============================================================
 GEOMETRY   = METRIC + GAUGE
 FLUID      = ('dens', 'velx', 'vely', 'velz')
 MHD_FIELDS = FLUID + MAGNETIC + GEOMETRY
 
 
-# ======================================================================
-# Helper functions for one extraction surface.
-# ======================================================================
+# =============================================================
+# Surface class.
+# =============================================================
 class Surface:
   """
   One extraction surface of one snapshot, gathered from the dumps of every variable
@@ -269,9 +277,9 @@ def _check_centers(shells: list) -> np.ndarray:
   return centers[0]
 
 
-# ======================================================================
-# Helper functions for the driver function.
-# ======================================================================
+# =============================================================
+# Driver function.
+# =============================================================
 _COMPUTE = None
 _CTX     = None
 
@@ -338,7 +346,7 @@ def run(sph_dirs: list, jobname: str | None, radii: float | list, compute: Calla
   streams = scan(sph_dirs, 'sph', jobname)
   tasks = {}
   for radius in radii:
-    print(f"r = {radius:g}:")
+    print(f"  {_style('$', _DIM)} r = {radius:g}:")
     try:
       snaps = find(streams, tuple(fields) + tuple(nearest), radius=radius, nearest=nearest)
     except LookupError as err:
@@ -352,16 +360,16 @@ def run(sph_dirs: list, jobname: str | None, radii: float | list, compute: Calla
       f"No snapshot in {list(sph_dirs)} has all of {', '.join(fields)} "
       f"at any of r = {', '.join(f'{r:g}' for r in radii)}.{hint}")
 
-  print(f"Processing {len(tasks)} snapshots...")
+  print(f"  {_style('$', _DIM)} Processing {_style(len(tasks), _BOLD)} snapshots...")
   results = pool_map(_worker, [tasks[c] for c in sorted(tasks)], n_workers,
                      initializer=_init, initargs=(compute, ctx))
   return {radius: sorted((r[radius] for r in results if radius in r), key=lambda d: d['time'])
           for radius in radii}
 
 
-# ======================================================================
-# Helper functions for the results.
-# ======================================================================
+# =============================================================
+# Result functions.
+# =============================================================
 def stack(results: list, key: str) -> np.ndarray:
   """
   Stack one key over a list of result dicts.
@@ -386,7 +394,7 @@ def save_centers(path: str, results: list) -> None:
   """
   t, c = stack(results, 'time'), stack(results, 'center')
   shift = np.linalg.norm(c - c[0], axis=1).max()
-  print(f"Sphere center: ({c[0][0]:.6g}, {c[0][1]:.6g}, {c[0][2]:.6g}) -> "
+  print(f"  {_style('$', _DIM)} Sphere center: ({c[0][0]:.6g}, {c[0][1]:.6g}, {c[0][2]:.6g}) -> "
         f"({c[-1][0]:.6g}, {c[-1][1]:.6g}, {c[-1][2]:.6g}) M_sun, max excursion {shift:.6g}")
   np.savetxt(path, np.column_stack((t, c)),
              header='time(Msun)    xc(Msun)    yc(Msun)    zc(Msun)', fmt='%.6e')

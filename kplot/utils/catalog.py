@@ -7,6 +7,9 @@ block names, so it does not matter whether the lapse comes from a `z4c_alpha` bl
 different blocks are matched by their cycle.
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import glob
 import os
@@ -19,9 +22,14 @@ from dataclasses import dataclass, field
 import numpy as np
 
 # KPlot utility.
-from .bin3d import read_bin_header
-from .sph import RADIUS_TOL, read_header, read_layout
+from kplot.utils.bin3d import read_bin_header
+from kplot.utils.sph import RADIUS_TOL, read_header, read_layout
+from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
+
+# =============================================================
+# Defaults.
+# =============================================================
 HYDRO    = ('dens', 'velx', 'vely', 'velz', 'press', 's_00', 'temperature')
 MAGNETIC = ('bcc1', 'bcc2', 'bcc3')
 METRIC   = ('adm_gxx', 'adm_gxy', 'adm_gxz', 'adm_gyy', 'adm_gyz', 'adm_gzz')
@@ -32,6 +40,9 @@ _IGNORE  = {'weights'}
 _THREADS = 32
 
 
+# =============================================================
+# Stream class.
+# =============================================================
 @dataclass
 class Stream:
   """
@@ -53,9 +64,11 @@ class Stream:
   radii: np.ndarray | None = None
   _stamps: dict = field(default=None, repr=False)
 
+
   @property
   def name(self) -> str:
     return self.stem.split('.')[-1]
+
 
   def stamps(self) -> dict:
     """
@@ -68,6 +81,9 @@ class Stream:
     return self._stamps
 
 
+# =============================================================
+# Snapshot class.
+# =============================================================
 @dataclass
 class Snapshot:
   """
@@ -83,6 +99,7 @@ class Snapshot:
   cycle: int
   tag: str
   sources: dict
+
 
   def by_path(self) -> dict:
     """
@@ -158,13 +175,21 @@ def segment_files(simpath: str, name: str, batchtools: bool = True) -> list[str]
   return files
 
 
+def load_file(path: str, read: Callable[[str], dict]) -> dict:
+  """Read one explicit file; raises ValueError if it holds no data."""
+  data = read(path)
+  if not data["time"].size:
+    raise ValueError(f"No data in {path}!")
+  return data
+
+
 def load_file_segments(simpath: str, name: str, read: Callable[[str], dict],
                   batchtools: bool = True) -> dict | None:
   """Read <name> in all segments and merge; None if nothing could be loaded."""
   try:
     paths = segment_files(simpath, name, batchtools)
   except FileNotFoundError as e:
-    print(f"   Skipping {name}: {e}")
+    print(f"  {_style('$', _DIM)} Skipping {_style(name, _BOLD)}: {e}")
     return None 
 
   chunks = []
@@ -174,10 +199,10 @@ def load_file_segments(simpath: str, name: str, read: Callable[[str], dict],
       if chunk["time"].size:
         chunks.append(chunk)
     except (OSError, ValueError, KeyError, IndexError, RuntimeError) as e:
-      print(f"  Warning: could not load {path}: {e}")
+      print(f"  {_style('$', _DIM)} Warning: could not load {_style(path, _CYAN)}: {e}")
     
   if not chunks:
-    print(f"  Skipping {name}: no data!")
+    print(f"  {_style('$', _DIM)} Skipping {_style(name, _BOLD)}: no data!")
     return None
   return merge_segments(chunks)
 
@@ -313,8 +338,8 @@ def find(streams: list[Stream], fields: tuple, *, radius: float | None = None,
 
   if verbose:
     if skipped:
-      print(f'  [skip] {skipped} output times missing one of the fields')
-    print(f'Found {len(snaps)} snapshots.')
+      print(f'  [skip] {_style(skipped, _BOLD)} output times missing one of the fields')
+    print(f'Found {_style(len(snaps), _BOLD)} snapshots.')
   return sorted(snaps, key=lambda s: s.time)
 
 

@@ -5,7 +5,7 @@ Three subpackages, plus shared helpers in `kplot.utils`:
 - :mod:`kplot.system` - whole-run diagnostics (history, trackers, horizons,
   waveforms, slice series, the full-run ``SystemPlotter``).
 - :mod:`kplot.sphere` - analysis of spherical-surface (``sph``) extraction
-  output: ejecta, neutrinos, merger time.
+  output: ejecta, neutrinos.
 - :mod:`kplot.volume` - analysis of 3D volume-domain output: post-merger disk
   diagnostics etc..
 

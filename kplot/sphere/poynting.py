@@ -16,18 +16,32 @@ Command line:
         --output-dir DIR --radius 300
 """
 
+# =============================================================
+# Modules.
+# =============================================================
+# Built-in libraries.
 import os
 
+# Third-party libraries.
 import numpy as np
 
-from ..utils.cli import sphere_parser
-from ..utils.grmhd import fluid, sqrt_det
-from ..utils.surface import Surface, run, save_centers, stack
+# KPlot utility.
+from kplot.utils.cli import sphere_parser
+from kplot.utils.grmhd import fluid, sqrt_det
+from kplot.utils.surface import Surface, run, save_centers, stack
+from kplot.utils.style import _style, _DIM, _CYAN
 
+
+# =============================================================
+# Defaults.
+# =============================================================
 DEFAULT_RADIUS = 300.0
 DEFAULT_JOBNAME = "bns"
 
 
+# =============================================================
+# Compute.
+# =============================================================
 def _compute(s: Surface, ctx: None) -> dict:
   """
   Poynting luminosity dL/dOmega on the surface and its integral.
@@ -47,6 +61,9 @@ def _compute(s: Surface, ctx: None) -> dict:
           'theta': s.theta_1d, 'phi': s.phi_1d}
 
 
+# =============================================================
+# Analyze.
+# =============================================================
 def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS,
             jobname: str = DEFAULT_JOBNAME, n_workers: int | None = None) -> None:
   """
@@ -68,7 +85,7 @@ def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS
 
   os.makedirs(output_dir, exist_ok=True)
   save_centers(os.path.join(output_dir, 'sphere_center_poynting.txt'), res)
-  print(f'Peak Poynting luminosity: {poynt_flux_arr.max():.6e} (code units)')
+  print(f'  {_style("$", _DIM)} Peak Poynting luminosity: {poynt_flux_arr.max():.6e} (code units)')
 
   np.savetxt(os.path.join(output_dir, 'poynt_flux.txt'),
              np.column_stack((time_arr, poynt_flux_arr)),
@@ -84,9 +101,12 @@ def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS
   np.savetxt(os.path.join(output_dir, 'theta_centers_sph.txt'), res[0]['theta'],
              header='theta [rad] (axis 2 of poynt_flux_map.npy)', fmt='%.6e')
 
-  print(f'All outputs saved to {output_dir}')
+  print(f'  {_style("$", _DIM)} All outputs saved to {_style(output_dir, _CYAN)}')
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the Poynting-flux analysis.

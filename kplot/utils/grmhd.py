@@ -5,10 +5,16 @@ The spatial metric `g` is the tuple (gxx, gxy, gxz, gyy, gyz, gzz), vectors are
 3-sequences of arrays.
 """
 
+# =============================================================
+# Modules.
+# =============================================================
 # Third-party libraries.
 import numpy as np
 
 
+# =============================================================
+# Helpers.
+# =============================================================
 def matrix(g: tuple) -> tuple:
   """
   Reorder the 3-metric components into a 3x3 matrix.

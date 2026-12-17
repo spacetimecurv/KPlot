@@ -25,12 +25,11 @@ Currently supported are the following classes:
 - ```HorizonFinder``` (reads in data from the AthenaK horizon finder, and rebuilds the horizon
   surface ```r(theta, phi)``` from the ```horizon_shape``` files)
 - ```BatchMerger``` (concatenates batchtools ```output-*``` files)
-- ```Waveform``` (reads in waveform data)
-- ```SeriesPlot``` (reads in ```.bin``` files and creates a 2D plot series)
+- ```Waveform``` (reads in waveform data, computes merger time, strain and kick)
 - ```History``` (reads in ```.hst``` files)
 - ```Units``` (creates a unit conversion system for derived variables)
 - ```SystemPlotter``` (full-run simulation visualizer spanning all ```output-XXXX``` restart segments)
-- ```kplot.sphere``` (ejecta, neutrino, merger-time, MAD and Penrose analysis of spherical-surface extraction output)
+- ```kplot.sphere``` (ejecta, neutrino, MAD and Penrose analysis of spherical-surface extraction output)
 - ```kplot.volume``` (post-merger disk diagnostics from 3D volume-domain snapshots)
 
 Some examples outline the usage. Once built, the utilities can be called with, e.g.:
@@ -56,17 +55,18 @@ The package is split into three subpackages, each with a matching driver folder 
 kplot/              the installed Python package
   system/           whole-run diagnostics
                       plotter.py (SystemPlotter), history.py, horizon.py,
-                      waveforms.py, seriesplot.py, batchutils.py, tracker.py,
+                      waveforms.py, batchutils.py, tracker.py,
                       units.py, checkpoints.py, rhine.py,
                       meshblocks.py, parfile.py
   sphere/           spherical-surface (sph) extraction analysis
-                      ejecta.py, neutrinos.py, mergertime.py, poynting.py,
-                      butterfly.py, accretion.py, mad.py, penrose.py,
+                      ejecta.py, neutrinos.py, poynting.py,
+                      butterfly.py, mad.py, penrose.py,
                       plots.py, comparison.py
   volume/           3D volume-domain (bin or sph volume) analysis
                       cells.py, disk.py, spectra.py, slice3D.py, plots.py
   utils/            helpers shared by all of the above (see below)
 scripts/            ready-to-edit shell drivers, one folder per workflow
+  common.sh         config.ini parser shared by the drivers
   system/           plot_system.sh                                  -> kplot.system
   sphere/           run_analysis.sh, run_butterfly.sh, run_mad.sh,
                     run_penrose.sh, run_comparison.sh, config.ini   -> kplot.sphere
@@ -95,7 +95,7 @@ script only holds its own physics:
   in parallel. A new sph analysis only needs to write that one function.
 - ```catalog.py``` - field-based lookup of bin and sph dumps across segments
 - ```sph.py``` - reader for the sph VTK dumps (single or multi-radius files)
-- ```bin3d.py``` - 3D binary dumps: reader, meshblock geometry, tracker/horizon files
+- ```bin3d.py``` - 3D binary dumps: reader, meshblock geometry, tracker position lookup
 - ```grmhd.py``` - 3+1 GRMHD operations (four-velocity, magnetic four-vector, metric determinant, ...)
 - ```eos.py``` - PyCompOSE HDF5 EOS tables
 - ```quadrature.py``` - surface integration weights
@@ -151,7 +151,8 @@ otherwise default values will be applied.
 ```kplot.sphere``` analyses AthenaK's spherical-surface extraction output
 (```file_type = sph```) - what crosses the extraction sphere, spanning all
 batchtools ```output-XXXX``` restart segments:
-- ```kplot.sphere.mergertime``` - merger time from max ```|psi4_22|^2``` of the GW (2,2) mode
+- ```kplot.system.waveforms``` - merger time from max ```|psi4_22|^2``` of the GW (2,2) mode;
+  without a merger ```run_analysis.sh``` skips the ejecta and plot steps
 - ```kplot.sphere.ejecta``` - ejecta mass flux, ```v_inf```/```theta```/```Y_e``` distributions
   (geodesic and Bernoulli criteria; needs a PyCompOSE HDF5 EOS table)
 - ```kplot.sphere.neutrinos``` - M1 neutrino luminosities and flux-weighted mean
@@ -164,7 +165,6 @@ batchtools ```output-XXXX``` restart segments:
   (typically inner-disk) radius and needs no merger time
 - ```kplot.sphere.plots``` / ```kplot.sphere.comparison``` - summary figures
   (```fig_ejecta```, ```fig_neutrino```, ...), and multi-model overlays
-- ```kplot.sphere.accretion``` - post-merger accretion rate from baryon bookkeeping
 - ```kplot.sphere.mad``` - SANE/MAD state and neutrino cooling efficiency: accretion
   rate and magnetic flux on black-hole centred spheres, the dimensionless flux
   $\phi = \Phi_B / \sqrt{\dot{M} r_g^2}$ (Gaussian units, MAD at $\phi \sim 50$) and
@@ -208,7 +208,7 @@ files. By default every 3D snapshot is plotted; set ```penrose_slice_snapshots``
 Each step is also an installed console script, so it can be run directly:
 ```bash
 # merger time (writes merger_time.txt, read back by the other steps)
-kplot-sphere-mergertime --simpath /path/to/sim --radius 300 \
+kplot-waveform-mergertime --simpath /path/to/sim --radius 300 \
     --out /path/to/sim/analysis/merger_time.txt
 
 # ejecta: pass --sph-dir once per restart segment
@@ -232,18 +232,21 @@ kplot-sphere-butterfly --sph-dir /path/to/sim/output-0000/sph \
 or driven as a library - see [```examples/analyze_sphere.py```](examples/analyze_sphere.py):
 ```python
 import glob
-from kplot.sphere import ejecta, mergertime, neutrinos
+from kplot.sphere import ejecta, neutrinos
+from kplot.system.waveforms import Waveform
 
 simpath, radius = "/path/to/sim", 300.0
 sph_dirs = sorted(glob.glob(f"{simpath}/output-*/sph"))
 
 # merger time from the peak of |psi4_22|^2 of the GW (2,2) mode
-t_merger, _ = mergertime.merger_time(simpath, radius=radius)
+wave = Waveform(simpath, radius)
+wave.merger_time()
 
 # ejecta: only the first 25 ms after merger enter the 2-D histogram
-t_stop = t_merger + 25.0 * 1e-3 / ejecta.MSUN_TO_S
-ejecta.analyze(sph_dirs, "DD2.h5", f"{simpath}/analysis",
-               radius=radius, jobname="bns", t_stop=t_stop, n_workers=8)
+if wave.t_merger is not None:
+  t_stop = wave.t_merger + 25.0 * 1e-3 / ejecta.MSUN_TO_S
+  ejecta.analyze(sph_dirs, "DD2.h5", f"{simpath}/analysis",
+                 radius=radius, jobname="bns", t_stop=t_stop, n_workers=8)
 
 neutrinos.analyze(sph_dirs, f"{simpath}/analysis", radius=radius, n_workers=8)
 ```

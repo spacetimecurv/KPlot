@@ -6,10 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "kplot"
 dependencies = [
 	"numpy >= 1.13",
-	"matplotlib >= 2.2",
+	"matplotlib >= 3.2",
 	"core-watpy >= 0.1",
 	"scipy >= 1.10.0",
 	"h5py >= 2.10",
+	"tqdm >= 4.0",
 	"athplot @ git+https://github.com/jfields7/plot-tools.git@ffc6fced5050009280038642a7a1693194bb6792",
 ]
 version = "0.1.0"
@@ -20,14 +21,13 @@ requires-python = ">=3.10"
 [project.scripts]
 kplot-system = "kplot.system.plotter:main"
 kplot-checkpoints = "kplot.system.checkpoints:main"
-kplot-sphere-mergertime = "kplot.sphere.mergertime:main"
+kplot-waveform-mergertime = "kplot.system.waveforms:main"
 kplot-sphere-ejecta = "kplot.sphere.ejecta:main"
 kplot-sphere-poynting = "kplot.sphere.poynting:main"
 kplot-sphere-butterfly = "kplot.sphere.butterfly:main"
 kplot-sphere-neutrinos = "kplot.sphere.neutrinos:main"
 kplot-sphere-plot = "kplot.sphere.plots:main"
 kplot-sphere-compare = "kplot.sphere.comparison:main"
-kplot-sphere-accretion = "kplot.sphere.accretion:main"
 kplot-sphere-mad = "kplot.sphere.mad:main"
 kplot-sphere-penrose = "kplot.sphere.penrose:main"
 kplot-volume-disk = "kplot.volume.disk:main"

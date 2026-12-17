@@ -4,9 +4,7 @@
 # Modules.
 # =============================================================
 # Import necessary standard libaries.
-import re
-from collections import defaultdict
-import math
+import argparse
 from pathlib import Path
 
 # Import necessary third-party libraries.
@@ -22,6 +20,7 @@ from scipy.integrate import cumulative_trapezoid
 # KPlot utility.
 from kplot.utils.catalog import load_file_segments
 from kplot.utils.plotting import STYLE
+from kplot.utils.style import _style, _DIM, _CYAN
 
 
 # =============================================================
@@ -40,7 +39,8 @@ class Waveform:
   A class to handle waveform data from AthenaK output files.
   """
 
-  def __init__(self, simpath: str, radius: float, Mass: float, Omega: float,
+  def __init__(self, simpath: str, radius: float, Mass: float | None = None,
+               Omega: float | None = None,
                batchtools: bool = True) -> None:
     """
     Initialize the Waveform class with the path to the waveform files.
@@ -76,6 +76,7 @@ class Waveform:
     self.vkick         = None
     self.v0            = None
 
+
   @staticmethod
   def _read_psi4_file(path: str) -> dict:
     """Read one rpsi4 file into a {mode: data} dict."""
@@ -101,7 +102,7 @@ class Waveform:
     time, i_re, i_im = np.intersect1d(parts["real"].pop("time"), parts["imag"].pop("time"),
                                       return_indices=True)
     if time.size < 2:
-      print("  Skipping waveform: fewer than two samples!")
+      print(f"  {_style('$', _DIM)} Skipping waveform: fewer than two samples!")
       return
 
     self.psi4_data = {self.radius_key: {
@@ -164,11 +165,35 @@ class Waveform:
 
     # Check whether signal has decayed after peak.
     if amp2[-1] > 0.1 * amp2[i_peak] or amp2[i_peak] == 0.0:
-      print("  No merger found in the waveform yet!")
+      print(f"  {_style('$', _DIM)} No merger found in the waveform yet!")
       self.t_merger = None
       return
     t_merger = float(time[i_peak])
     self.t_merger = t_merger
+
+
+  def write_merger_time(self, path: str | Path) -> None:
+    """
+    Write self.t_merger [M_sun] to path; without a merger the file only holds
+    comment lines.
+
+    Parameters:
+    path (str): Output file.
+
+    Returns:
+    None.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+      f.write("# Merger time from max |psi4_22|^2 (real^2 + imag^2) of the (2,2) mode\n")
+      f.write(f"# GW extraction radius = {self.radius:g}\n")
+      if self.t_merger is None:
+        f.write("# No merger found\n")
+      else:
+        f.write("# t_merger [M_sun]\n")
+        f.write(f"{self.t_merger:.6f}\n")
+    print(f"  {_style('$', _DIM)} Wrote {_style(path, _CYAN)}...")
 
 
   # Some waveform utility.
@@ -276,7 +301,7 @@ class Waveform:
     None.
     """
     if self.psi4_data is None:
-      print(f"  Skipping waveform plot: no data!")
+      print(f"  {_style('$', _DIM)} Skipping waveform plot: no data!")
       return
 
     # Load the strain.
@@ -300,7 +325,7 @@ class Waveform:
     fig.tight_layout()
     plt.savefig(wave_fig, dpi=150)
     plt.close(fig)
-    print(f"  Wrote {wave_fig}...")
+    print(f"  {_style('$', _DIM)} Wrote {_style(wave_fig, _CYAN)}...")
 
 
   # Mode-coupling coefficients (https://arxiv.org/pdf/0912.1285).
@@ -447,7 +472,7 @@ class Waveform:
     None.
     """
     if self.psi4_data is None or self.t_merger is None:
-      print(f"  Skipping kick: no waveform data or no merger!")
+      print(f"  {_style('$', _DIM)} Skipping kick: no waveform data or no merger!")
       return
 
     CLIGHT_KMS = 299792.458
@@ -471,7 +496,7 @@ class Waveform:
     u_min = insp_range[0] * T_orb
     u_max = u_merge - insp_range[1] * T_orb
     if u_max - u_min < 0.5 * T_orb:
-      print("  Inspiral too short for the v0 correction: using v0 = 0!")
+      print(f"  {_style('$', _DIM)} Inspiral too short for the v0 correction: using v0 = 0!")
       v0 = 0.0
     else:
       v0 = -np.mean(v_xy[(u_kick > u_min) & (u_kick < u_max)])
@@ -528,4 +553,43 @@ class Waveform:
     fig.tight_layout()
     fig.savefig(output_dir / f'{self.prefix}_hodograph_r{self.radius}.png', dpi=150)
     plt.close(fig)
-    print(f"  Wrote {kick_fig}...")
+    print(f"  {_style('$', _DIM)} Wrote {_style(kick_fig, _CYAN)}...")
+
+
+# =============================================================
+# Main.
+# =============================================================
+def main(argv: list[str] | None = None) -> None:
+  """
+  CLI for merger-time.
+
+  Parameters:
+  argv (list[str]): Command-line arguments (default: sys.argv).
+
+  Returns:
+  None.
+  """
+  parser = argparse.ArgumentParser(
+      description="Merger time [M_sun] from the peak of the GW (2,2) mode.")
+  parser.add_argument("--simpath", required=True,
+                      help="Simulation directory containing output-XXXX/waveforms.")
+  parser.add_argument("--radius", type=float, default=300.0,
+                      help="GW extraction radius (must match rpsi4_*_RRRR.txt). "
+                           "Default: 300.")
+  parser.add_argument("--batchtools", action=argparse.BooleanOptionalAction, default=True,
+                      help="Read waveforms from <simpath>/output-XXXX/waveforms "
+                           "(default); --no-batchtools reads <simpath>/waveforms.")
+  parser.add_argument("--out", required=True,
+                      help="Output file for the merger time (merger_time.txt).")
+  args = parser.parse_args(argv)
+
+  wave = Waveform(args.simpath, args.radius, batchtools=args.batchtools)
+  if wave.psi4_data is None:
+    raise SystemExit(f"ERROR: no rpsi4 data at r = {wave.radius_key} under {args.simpath}. "
+                     f"Check the simpath and the waveform extraction radius.")
+  wave.merger_time()
+  wave.write_merger_time(args.out)
+
+
+if __name__ == "__main__":
+  main()

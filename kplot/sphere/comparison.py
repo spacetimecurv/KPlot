@@ -20,38 +20,67 @@ kplot-sphere-compare \
     --out fig_neutrino_comparison.pdf
 """
 
+# =============================================================
+# Modules.
+# =============================================================
+# Built-in libraries.
 import argparse
 import os
 
+# Third-party libraries.
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-from ..utils.constants import MSUN_TO_MS
-from .mergertime import read_merger_time
+# KPlot utility.
+from kplot.utils.constants import MSUN_TO_MS
+from kplot.utils.style import _style, _DIM, _CYAN
 
+
+# =============================================================
+# Labeks and setup.
+# =============================================================
 SPECIES   = ['nue', 'nua', 'nux', 'anux']
 SP_LABEL  = [r'$\nu_e$', r'$\bar\nu_e$', r'$\nu_x$', r'$\bar\nu_x$']
 SP_COLOR  = ['tab:blue', 'tab:orange', 'tab:green', 'tab:red']
 LINESTYLES = ['-', '--', ':', '-.']
 
 
-def load_model(analysis_dir: str, t_merger: float | None = None) -> dict:
+# =============================================================
+# Comparison helpers.
+# =============================================================
+def read_merger_time(analysis_dir: str, fname: str = "merger_time.txt") -> float | None:
+  """
+  Parse t_merger [M_sun] from <analysis_dir>/<fname> (first numeric line).
+
+  Parameters:
+  analysis_dir (str): Directory holding the file.
+  fname (str): File name.
+
+  Returns:
+  The merger time [M_sun], or None if the run has no merger.
+  """
+  with open(os.path.join(analysis_dir, fname)) as fh:
+    for line in fh:
+      s = line.strip()
+      if s and not s.startswith("#"):
+        return float(s.split()[0])
+  return None
+
+
+def load_model(analysis_dir: str, t_merger: float) -> dict:
   """
   Load the luminosity and mean-energy series of one model.
 
   Parameters:
   analysis_dir (str): Neutrino analysis directory of the model.
-  t_merger (float): Merger time [M_sun] (default: read from analysis_dir).
+  t_merger (float): Merger time [M_sun].
 
   Returns:
   {'Lnu', 'Ltot', 'Eav', 't_merger'}, with times t - t_merger [ms].
   """
-  if t_merger is None:
-    t_merger = read_merger_time(analysis_dir)
-
   def load(fname: str) -> np.ndarray:
     """
     Load one series and shift its time to t - t_merger [ms].
@@ -92,6 +121,9 @@ def overlap_xlim(models: list[dict]) -> tuple[float, float]:
   return max(lefts), min(rights)
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the neutrino model comparison.
@@ -132,6 +164,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.error("Number of --t-merger must match number of --dir.")
   if len(dirs) > len(LINESTYLES):
     parser.error(f"At most {len(LINESTYLES)} models supported.")
+
+  t_mergers = [read_merger_time(d) if tm is None else tm for d, tm in zip(dirs, t_mergers)]
+  no_merger = [d for d, tm in zip(dirs, t_mergers) if tm is None]
+  if no_merger:
+    print(f"  {_style('$', _DIM)} Skipping comparison: no merger in {_style(', '.join(no_merger), _CYAN)}!")
+    return
 
   models = [load_model(d, tm) for d, tm in zip(dirs, t_mergers)]
   styles = LINESTYLES[:len(models)]
@@ -191,10 +229,10 @@ def main(argv: list[str] | None = None) -> None:
   os.makedirs(outdir, exist_ok=True)
   out = os.path.join(outdir, args.out)
   fig.savefig(out, dpi=150, bbox_inches='tight')
-  print(f"Saved {out}")
-  print(f"  models: " + ", ".join(f"{l} (t_merger={m['t_merger']:g} M_sun, ls='{s}')"
+  print(f"  {_style('$', _DIM)} Saved {_style(out, _CYAN)}")
+  print(f"  {_style('$', _DIM)} models: " + ", ".join(f"{l} (t_merger={m['t_merger']:g} M_sun, ls='{s}')"
                                    for l, m, s in zip(labels, models, styles)))
-  print(f"  x-range: [{xlo:.2f}, {xhi:.2f}] ms about merger")
+  print(f"  {_style('$', _DIM)} x-range: [{xlo:.2f}, {xhi:.2f}] ms about merger")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,18 @@
 """Code-unit (G = c = M_sun = 1) conversions, derived from `kplot.system.units`."""
 
+# =============================================================
+# Modules.
+# =============================================================
+# Third-party libraries.
 import numpy as np
 
+# KPlot utility.
 from kplot.system.units import CGS, GEOMETRIC_SOLAR
 
+
+# =============================================================
+# Constants.
+# =============================================================
 CLIGHT_CGS = CGS.c
 MSUN_CGS   = CGS.Msun
 MEV        = CGS.MeV

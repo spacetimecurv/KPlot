@@ -1,5 +1,8 @@
 """Build movies from rendered frame series."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import shutil
 import struct
@@ -7,7 +10,13 @@ import subprocess
 from pathlib import Path
 import argparse
 
+# KPlot utility.
+from kplot.utils.style import _style, _DIM, _BOLD
 
+
+# =============================================================
+# Movie functions.
+# =============================================================
 def _png_size(path: Path) -> tuple[int, int]:
   """Width and height of a PNG, read from header."""
   with open(path, "rb") as f:
@@ -31,7 +40,7 @@ def make_movies(figpath: Path, outdir: Path, prefix: str = "", fps: int = 12,
   None.
   """
   if shutil.which("ffmpeg") is None:
-    print("  Skipping movies: ffmpeg not found!")
+    print(f"  {_style('$', _DIM)} Skipping movies: ffmpeg not found!")
     return
   outdir.mkdir(parents=True, exist_ok=True)
 
@@ -44,7 +53,7 @@ def make_movies(figpath: Path, outdir: Path, prefix: str = "", fps: int = 12,
     try:
       sizes = [_png_size(f) for f in used]
     except struct.error:
-      print(f"  Warning: no movie for {folder.name}: broken frame!")
+      print(f"  {_style('$', _DIM)} Warning: no movie for {_style(folder.name, _BOLD)}: broken frame!")
       continue
     w, h = (max(s[i] for s in sizes) + 1 & ~1 for i in (0, 1))
 
@@ -58,17 +67,20 @@ def make_movies(figpath: Path, outdir: Path, prefix: str = "", fps: int = 12,
     ffmpeg = subprocess.run(cmd, input=b"".join(f.read_bytes() for f in used),
                             stderr=subprocess.PIPE)
     if ffmpeg.returncode != 0 or ffmpeg.stderr:
-      print(f"  Warning: no movie for {folder.name}: {ffmpeg.stderr.decode().strip()}")
+      print(f"  {_style('$', _DIM)} Warning: no movie for {_style(folder.name, _BOLD)}: {ffmpeg.stderr.decode().strip()}")
       tmp.unlink(missing_ok=True)
       continue
     tmp.replace(movie)
-    print(f"  Saved {movie.name} ({len(used)} frames)!")
+    print(f"  {_style('$', _DIM)} Saved {_style(movie.name, _BOLD)} ({_style(len(used), _BOLD)} frames)!")
 
     if delete_frames:
       for f in frames:
         f.unlink()
 
 
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """CLI wrapper for movie builder."""
   p = argparse.ArgumentParser(description=__doc__)

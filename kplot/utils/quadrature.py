@@ -1,9 +1,15 @@
 """Quadrature helpers for integrals over an AthenaK spherical extraction surface."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Third-party libaries.
 import numpy as np
 
 
+# =============================================================
+# Sphere integration helpers.
+# =============================================================
 def calc_ur(ux: np.array, uy: np.array, uz: np.array,
             theta: np.array, phi: np.array) -> np.array:
   """

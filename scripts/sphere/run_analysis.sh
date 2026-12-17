@@ -6,6 +6,7 @@
 #   bash run_analysis.sh [--ejecta] [--poynting] [--neutrino] [--plot] [--all]
 #
 # With no flags all steps (merger time, ejecta, poynting, neutrino, plot) are run.
+# Without a merger in the waveform the ejecta and plot steps are skipped.
 # The butterfly diagram has its own driver: run_butterfly.sh.
 #
 # Thin wrapper around the kplot.sphere analysis modules.  All analysis logic
@@ -31,24 +32,7 @@ if [[ ! -f "${CONFIG_FILE}" ]]; then
   exit 1
 fi
 
-# Scalar `key = value`.  A trailing inline comment (whitespace followed by # or
-# ;) is stripped, so a '#' inside a path is still safe.
-_cfg_get() {
-  awk -v key="$1" '
-    /^[[:space:]]*[#;]/ { next }
-    /^[[:space:]]*\[/   { next }
-    {
-      k = $0; sub(/=.*/, "", k)
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
-      if (k == key && index($0, "=")) {
-        v = substr($0, index($0, "=") + 1)
-        sub(/[[:space:]]+[#;].*/, "", v)
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
-        print v; exit
-      }
-    }
-  ' "${CONFIG_FILE}"
-}
+source "${SCRIPT_DIR}/../common.sh"
 
 SIMPATH="$(_cfg_get simpath)"
 BATCHTOOLS="$(_cfg_get batchtools)"
@@ -183,14 +167,16 @@ echo "============================================================"
 MERGER_FILE="${OUTPUT_DIR}/merger_time.txt"
 echo ""
 echo "-- Merger time (GW (2,2) mode) ------------------------------"
-_kplot kplot-sphere-mergertime kplot.sphere.mergertime \
+_kplot kplot-waveform-mergertime kplot.system.waveforms \
     --simpath "${SIMPATH}" "${MERGER_ARGS[@]+"${MERGER_ARGS[@]}"}" --out "${MERGER_FILE}"
 # Read the merger time (first non-comment numeric line) from the file.
 T_MERGER_MSUN="$(awk '!/^#/ && NF {print $1; exit}' "${MERGER_FILE}")"
-if [[ -z "${T_MERGER_MSUN}" ]]; then
-  echo "ERROR: could not read merger time from ${MERGER_FILE}"; exit 1
+if [[ -n "${T_MERGER_MSUN}" ]]; then
+  echo "  T_merger = ${T_MERGER_MSUN} M_sun"
+else
+  echo "  No merger found: skipping the ejecta and plot steps."
+  RUN_EJECTA=0; RUN_PLOT=0
 fi
-echo "  T_merger = ${T_MERGER_MSUN} M_sun"
 
 # -----------------------------------------------------------------------------
 # STEP 1 + 2 + 3: EJECTA, POYNTING and NEUTRINO  (run concurrently - they

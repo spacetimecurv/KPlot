@@ -1,11 +1,17 @@
 """Command-line arguments shared by the analysis scripts."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 import argparse
 from collections.abc import Callable, Mapping
 from typing import Any
 
 
+# =============================================================
+# CLI helpers.
+# =============================================================
 def bool_arg(value: str) -> bool:
   """
   Parse a boolean flag value; '0' and 'False' from config.ini mean False.

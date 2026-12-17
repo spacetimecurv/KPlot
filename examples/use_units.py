@@ -1,7 +1,7 @@
 """Use units and conversions."""
 
 # Import the Units class.
-from kplot.system.units import Units, CGS, MKS, GEOMETRIC_SOLAR
+from kplot.system.units import CGS, MKS, GEOMETRIC_SOLAR
 
 # Define the units systems.
 cgs = CGS

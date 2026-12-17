@@ -72,19 +72,8 @@ fi
 # Optional extra PYTHONPATH from config.ini (the plotting step needs no vtk,
 # so config.ini is not required here - only honoured when present).
 if [[ -f "${CONFIG_FILE}" ]]; then
-    PYTHONPATH_EXTRA="$(awk -v key=pythonpath_extra '
-        /^[[:space:]]*[#;]/ { next }
-        /^[[:space:]]*\[/   { next }
-        {
-            k = $0; sub(/=.*/, "", k)
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
-            if (k == key && index($0, "=")) {
-                v = substr($0, index($0, "=") + 1)
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
-                print v; exit
-            }
-        }
-    ' "${CONFIG_FILE}")"
+    source "${SCRIPT_DIR}/../common.sh"
+    PYTHONPATH_EXTRA="$(_cfg_get pythonpath_extra)"
     if [[ -n "${PYTHONPATH_EXTRA}" ]]; then
         export PYTHONPATH="${PYTHONPATH_EXTRA}:${PYTHONPATH:-}"
     fi

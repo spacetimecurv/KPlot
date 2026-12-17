@@ -1,14 +1,18 @@
-"""AthenaK 3D binary dumps: lookup, meshblock geometry and tracker/horizon files."""
+"""AthenaK 3D binary dumps: lookup, meshblock geometry and tracker position lookup."""
 
+# =============================================================
+# Modules.
+# =============================================================
 # Built-in libraries.
 from collections.abc import Callable
 
 # Third-party libraries.
 import numpy as np
 
-# ======================================================================
+
+# =============================================================
 # Helper functions for the 3D data.
-# ======================================================================
+# =============================================================
 def parse_par_dump(header: list) -> dict:
   """
   Turn the <block>/key = value par dump carried in the bin header into a dict.
@@ -319,37 +323,9 @@ def read_binary(filename: str, keep: Callable[[tuple], bool] | None = None,
   return filedata
 
 
-# ======================================================================
-# Helper functions for tracker/horizon files.
-# ======================================================================
-def load_tracker(path: str) -> dict:
-  """
-  Loads the tracker data.
-
-  Parameters:
-  path (str): Path to the tracker file.
-
-  Returns:
-  dict with the time and position columns.
-  """
-  data = np.loadtxt(path, comments="#")
-  return {"time": data[:, 1], "x": data[:, 2], "y": data[:, 3], "z": data[:, 4]}
-
-
-def load_horizon(path: str) -> dict:
-  """
-  Load the horizon data.
-
-  Parameters:
-  path (str): Path to the horizon file.
-
-  Returns:
-  dict with the time, mass, and radius columns of the AH.
-  """
-  data = np.loadtxt(path, comments="#")
-  return {"time": data[:, 1], "mass": data[:, 2], "radius": data[:, -2]}
-
-
+# =============================================================
+# Helper functions for tracker data.
+# =============================================================
 def tracker_center(tracker: dict, time: float, center: list = None) -> np.array:
   """
   Tracker position closest to `time`, else the fixed `center`.
