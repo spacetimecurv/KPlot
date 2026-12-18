@@ -24,18 +24,25 @@ _HAS_TEX = all(shutil.which(prog) for prog in ("latex", "dvipng"))
 
 # Style shared by all line plots.
 STYLE = {
-  "xtick.labelsize" : 16,
-  "ytick.labelsize" : 16,
-  "axes.labelsize"  : 16,
-  "xtick.direction" : "in",
-  "ytick.direction" : "in",
-  "xtick.top"       : True,
-  "ytick.right"     : True,
-  "text.usetex"     : _HAS_TEX,
-  "font.family"     : "Computer Modern Serif" if _HAS_TEX else "serif",
-  "mathtext.fontset": "cm",
-  "legend.fontsize" : 10.5,
-  "lines.linewidth" : 1.5,
+  "xtick.labelsize"    : 16,
+  "ytick.labelsize"    : 16,
+  "axes.labelsize"     : 16,
+  "xtick.direction"    : "in",
+  "ytick.direction"    : "in",
+  "xtick.top"          : True,
+  "ytick.right"        : True,
+  "xtick.major.size"   : 10,
+  "xtick.minor.size"   : 6,
+  "xtick.minor.visible": True,
+  "ytick.major.size"   : 10,
+  "ytick.minor.size"   : 6,
+  "ytick.minor.visible": True,
+  "text.usetex"        : _HAS_TEX,
+  "font.family"        : "Computer Modern Serif" if _HAS_TEX else "serif",
+  "mathtext.fontset"   : "cm",
+  "legend.fontsize"    : 14,
+  "lines.linewidth"    : 1.5,
+  "figure.titlesize"     : 14,
 
 }
 
@@ -55,7 +62,7 @@ def time_axis(t_merger: float = None) -> tuple[Callable, str]:
   the respective fix point and the y-axis label.
   """
   t0 = 0.0 if t_merger is None else t_merger
-  label = r'$t$ [ms]' if t_merger is None else r'$t - t_\mathrm{merger}$ [ms]'
+  label = r'$t$ [ms]' if t_merger is None else r'$t - t_\mathrm{mrg}$ [ms]'
   return (lambda t: (t - t0) * MSUN_TO_MS), label
 
 

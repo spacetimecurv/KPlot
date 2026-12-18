@@ -49,53 +49,61 @@ Example parfile output block:
     ntheta     = 256
 
 Output files (written to --output-dir):
-    Lnu_E_{sp}.txt        time, energy luminosity per species [M_sun], [erg/s]
-    Lnu_E_total.txt       time, sum over all 4 species         [M_sun], [erg/s]
-    Eav_{sp}.txt          time, flux-weighted mean energy       [M_sun], [MeV]
-    dEnu_dtheta_{sp}.txt  theta, time-integrated dE_nu/dtheta  [rad],   [erg/rad]
-    sphere_center_neutrino.txt  t, center of the extraction surface  [M_sun]
+    neutrino_timeseries.txt    one row per snapshot, read with np.genfromtxt(file, names=True):
+                                time [Msun], t_post_ms [ms],
+                                L_<sp>, L_total  energy luminosity [erg/s]
+                                Eav_<sp>         flux-weighted mean energy [MeV]
+    neutrino_theta.txt         theta [deg], dE_<sp>; time-integrated dE_nu/dtheta [erg/rad]
+    sphere_center_neutrino.txt time, xc, yc, zc [Msun]
+    neutrino.png               luminosity and mean energy
+    Lnu_E_total.txt            time, sum over all 4 species 
 
 Command line:
     kplot-sphere-neutrinos --sph-dir DIR [--sph-dir DIR ...] --output-dir DIR \
         --radius 300
 """
 
+# =============================================================
+# Main.
+# =============================================================
+# Built-in libraries.
 import os
+from pathlib import Path
 
+# Third-party libraries.
 import numpy as np
-
+import matplotlib
+import matplotlib.pyplot as plt
 from athplot.utils.units import conv_energy, conv_luminosity, cactus, cgs
 
-from ..utils.cli import sphere_parser
-from ..utils.constants import LENGTH_CM
-from ..utils.grmhd import inverse
-from ..utils.quadrature import sum_over_time
-from ..utils.surface import GEOMETRY, Surface, run, save_centers, stack
+# KPlot utility.
+from kplot.utils.cli import sphere_parser
+from kplot.utils.constants import LENGTH_CM, MSUN_TO_MS, N_CODE_PER_FM3
+from kplot.utils.grmhd import inverse
+from kplot.utils.plotting import COLORS, STYLE, savefig, time_axis
+from kplot.utils.style import _style, _CYAN
+from kplot.utils.surface import GEOMETRY, Surface, run, save_centers, stack
+
+
+# =============================================================
+# Defaults, fields, and species.
+# =============================================================
+# Species labels matching AthenaK's M1 ordering.
+SPECIES  = ['nue', 'nua', 'nux', 'anux']
+NSPECIES = len(SPECIES)
+SP_LABEL = {'nue': r'$\nu_e$', 'nua': r'$\bar\nu_e$',
+            'nux': r'$\nu_x$', 'anux': r'$\bar\nu_x$'}
 
 DEFAULT_RADIUS = 300.0
 DEFAULT_JOBNAME = "bns"
 EPS_MIN_MEV     = 0.5 # minimum avg. energy to guard
-
-# Species labels matching AthenaK's M1 ordering
-SPECIES  = ['nue', 'nua', 'nux', 'anux']
-NSPECIES = len(SPECIES)
-
 M1_FIELDS = tuple(f'{q}:{sp}' for sp in range(NSPECIES) for q in ('E', 'N', 'Fx', 'Fy', 'Fz'))
-
 _M1_HINT = "\nAdd an sph output block with 'variable = rad_m1_moments' to the parfile."
 
-# AthenaK stores N:s (neutrino number density) in EOS units (fm^-3) while
-# E:s is in code energy-density units (M_sun^-2).  To form a consistent ratio,
-# convert N from fm^-3 to code units (M_sun^-3):
-#   1 code_length = G M_sun / c^2 = 1.477e18 fm
-#   so 1 fm^-3    = 3.222e54 M_sun^-3
-N_CODE_PER_FM3 = (LENGTH_CM * 1e13)**3  # ~ 3.222e54
 
-
-# ===================================================================
-# Main analysis
-# ===================================================================
-
+# =============================================================
+# Compute and helpers.
+# =============================================================
 def _radial_projection(V: list[np.ndarray], gu: tuple, alpha: np.ndarray, beta: list[np.ndarray],
                        pos: tuple) -> np.ndarray:
   """
@@ -172,17 +180,22 @@ def _compute(s: Surface, ctx: None) -> dict:
   return {'Lnu_E': Lnu_E, 'Eav': Eav, 'dLdtheta': dLdtheta, 'theta': s.theta_1d}
 
 
+# =============================================================
+# Analyze.
+# =============================================================
 def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS,
-            jobname: str = DEFAULT_JOBNAME, n_workers: int | None = None) -> None:
+            t_merger: float | None = None, jobname: str = DEFAULT_JOBNAME, 
+            n_workers: int | None = None) -> None:
   """
   Run the neutrino analysis over every snapshot found in sph_dirs.
 
   Parameters:
-  sph_dirs (list[str]): AthenaK output-XXXX/sph directories (all treated as one run).
-  output_dir (str): Directory the outputs are written to.
-  radius (float): SPH extraction radius [M_sun]; needs the M1 moments, metric and gauge.
-  jobname (str): AthenaK job name prefixing the VTK files.
-  n_workers (int): Worker processes for the snapshot loop (default: min(8, cpu_count())).
+  sph_dirs (list[str]): AthenaK output-XXXX/sph directories.
+  output_dir     (str): Directory the outputs are written to.
+  radius       (float): SPH extraction radius [M_sun]; needs the M1 moments, metric and gauge.
+  t_merger     (float): Merger time [Msun].
+  jobname        (str): AthenaK job name prefixing the VTK files.
+  n_workers      (int): Worker processes for the snapshot loop (default: min(8, cpu_count())).
 
   Returns:
   None.
@@ -190,71 +203,68 @@ def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS
   results = run(sph_dirs, jobname, radius, _compute, fields=M1_FIELDS, nearest=GEOMETRY,
                 n_workers=n_workers, hint=_M1_HINT)[float(radius)]
   os.makedirs(output_dir, exist_ok=True)
-  save_centers(os.path.join(output_dir, 'sphere_center_neutrino.txt'), results)
+  save_centers(Path(output_dir, 'sphere_center_neutrino.txt'), results)
 
-  time_arr      = stack(results, 'time')
-  theta_centers = np.sort(results[0]['theta'])
-  Lnu_E_snap    = list(stack(results, 'Lnu_E').T)
-  Eav_snap      = list(stack(results, 'Eav').T)
-  dLdtheta_snap = list(stack(results, 'dLdtheta').transpose(1, 0, 2))
+  time          = stack(results, 'time')
+  L             = stack(results, 'Lnu_E') # (Nt, Nsp) [erg/s]
+  Eav           = stack(results, 'Eav')   # (Nt, Nsp) [MeV]
+  dEdtheta      = conv_energy(cactus, cgs, 1.0) * np.trapezoid(
+    stack(results, 'dLdtheta'), time, axis=0) # (Nsp, Ntheta) [erg/rad]
 
-  # Total luminosity across all species (already time-sorted)
-  Lnu_total = sum(Lnu_E_snap)
-
-  # Time-integrated dE_nu/dtheta per species [erg/rad]: code_lum/rad times code time,
-  # converted to erg/rad.
-  dEnu_dtheta = [conv_energy(cactus, cgs, 1.0) * sum_over_time(dLdtheta_snap[s], time_arr)
-                 for s in range(NSPECIES)]
-
-  # ------------------------------------------------------------------
-  # Print summary
-  # ------------------------------------------------------------------
-  print("\nPeak energy luminosities:")
+  # Time series.
+  table = {'time': time,
+           't_post_ms': (time - (np.nan if t_merger is None else t_merger)) * MSUN_TO_MS}
+  table.update({f'L_{sp}': L[:,s] for s, sp in enumerate(SPECIES)})
+  table['L_total'] = L.sum(axis=1)
+  table.update({f'Eav_{sp}': Eav[:,s] for s, sp in enumerate(SPECIES)})
+  np.savetxt(Path(output_dir, 'neutrino_timeseries.txt'),
+             np.column_stack(list(table.values())), header=' '.join(table), fmt='%.6e')
+    
+  # Angular distribution.
+  theta = np.degrees(np.sort(results[0]['theta']))
+  np.savetxt(Path(output_dir, 'neutrino_theta.txt'), np.column_stack((theta, *dEdtheta)),
+             header='theta ' + ' '.join(f'dE_{sp}' for sp in SPECIES), fmt='%.6e')
+  
+  print(f"    {'species':<8} {'max L [erg/s]':>14} {'last Eav [MeV]':>15}")
   for s, sp in enumerate(SPECIES):
-    print(f"  {sp:4s}: {Lnu_E_snap[s].max():.3e} erg/s")
-  print(f"  total: {Lnu_total.max():.3e} erg/s")
-
-  print("\nTime-averaged mean energies (last snapshot):")
-  for s, sp in enumerate(SPECIES):
-    print(f"  {sp:4s}: {Eav_snap[s][-1]:.2f} MeV")
-
-  # ------------------------------------------------------------------
-  # Save outputs
-  # ------------------------------------------------------------------
-  for s, sp in enumerate(SPECIES):
-    # Energy luminosity time series
-    np.savetxt(
-        os.path.join(output_dir, f'Lnu_E_{sp}.txt'),
-        np.column_stack((time_arr, Lnu_E_snap[s])),
-        header=f'time[M_sun]    Lnu_E_{sp}[erg/s]',
-        fmt='%.6e',
-    )
-    # Mean energy time series
-    np.savetxt(
-        os.path.join(output_dir, f'Eav_{sp}.txt'),
-        np.column_stack((time_arr, Eav_snap[s])),
-        header=(f'time[M_sun]    Eav_{sp}[MeV]  '
-                f'(flux-weighted mean energy at r={radius})'),
-        fmt='%.6e',
-    )
-    # Time-integrated angular distribution
-    np.savetxt(
-        os.path.join(output_dir, f'dEnu_dtheta_{sp}.txt'),
-        np.column_stack((theta_centers, dEnu_dtheta[s])),
-        header=f'theta[rad]    dEnu_dtheta_{sp}[erg/rad]  (time-integrated, outgoing only)',
-        fmt='%.6e',
-    )
-
-  np.savetxt(
-      os.path.join(output_dir, 'Lnu_E_total.txt'),
-      np.column_stack((time_arr, Lnu_total)),
-      header='time[M_sun]    Lnu_E_total[erg/s]  (sum over all 4 species)',
-      fmt='%.6e',
-  )
-
-  print(f'\nAll outputs saved to {output_dir}')
+    print(f"    {sp:<8} {L[:,s].max():14.3e} {Eav[-1,s]:15.2f}")
+  print(f"    {'total':<8} {table['L_total'].max():14.3e}")
+  print(f"    Wrote the neutrino analysis to {_style(output_dir, _CYAN)}...")
 
 
+# =============================================================
+# Plotting.
+# =============================================================
+def plot(output_dir: str, radius: float, t_merger: float | None = None) -> None:
+  """
+  Plot the neutrino luminosity and mean energy per species of analyze().
+
+  Parameters:
+  output_dir (str): Directory of analyze() outputs.
+  radius   (float): SPH extraction radius [Msun].
+  t_merger (float): Merger time [Msun].
+
+  Returns:
+  None.
+  """
+  t_ms, t_label = time_axis(t_merger)
+  d = np.genfromtxt(Path(output_dir, 'neutrino_timeseries.txt'), names=True)
+  t = t_ms(d['time'])
+  fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8,7), sharex=True)
+  ax1.plot(t, d['L_total'], color='k', label='total')
+  for sp, color in zip(SPECIES, COLORS):
+    ax1.plot(t, d[f'L_{sp}'], color=color, label=SP_LABEL[sp])
+    ax2.plot(t, np.where(d[f'Eav_{sp}'] > 0, d[f'Eav_{sp}'], np.nan), color=color)
+  ax1.set(yscale='log', ylabel=r'$L_\nu$ [erg s$^{-1}$]', title=rf'$R = {radius:g}\,M_\odot$')
+  ax1.set_ylim(1e-3 * d['L_total'].max(), 3.0 * d['L_total'].max())
+  ax1.legend(frameon=False, ncol=5, loc='lower right')
+  ax2.set(xlabel=t_label, ylabel=r'$\langle \varepsilon_\nu\rangle$ [MeV]', xlim=(t[0], t[-1]))
+  savefig(fig, Path(output_dir, 'neutrino.png'))
+
+
+# =============================================================
+# Main.
+# =============================================================
 def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the neutrino analysis.
@@ -265,9 +275,12 @@ def main(argv: list[str] | None = None) -> None:
   Returns:
   None.
   """
-  args = sphere_parser(__doc__, radius=DEFAULT_RADIUS).parse_args(argv)
+  p = sphere_parser(__doc__, radius=DEFAULT_RADIUS)
+  p.add_argument("--t-merger", type=float, default=None, help="Merger time [Msun].")
+  args = p.parse_args(argv)
   analyze(args.sph_dirs, args.output_dir, radius=args.radius,
-          jobname=args.jobname, n_workers=args.n_workers)
+          t_merger=args.t_merger, jobname=args.jobname, n_workers=args.n_workers)
+  plot(args.output_dir, args.radius, args.t_merger)
 
 
 if __name__ == '__main__':

@@ -25,9 +25,11 @@ z4c_gauge) with center_tracker = 0, e.g.
 # =============================================================
 # Built-in libraries.
 import os
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
+import matplotlib.pyplot as plt
 
 # KPlot utility.
 from kplot.system.horizon import HorizonFinder
@@ -237,7 +239,7 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
       continue
     time = np.array([d['time'] for d in res])
 
-    path = os.path.join(output_dir, f'penrose_r{_tag(radius)}.txt')
+    path = Path(output_dir, f'penrose_r{_tag(radius)}.txt')
     np.savetxt(path, np.column_stack([time] + [[d[k] for d in res] for k in COLUMNS]),
                fmt='%.8e',
                header=f'r = {radius:g} M_sun, code units; Edot = int sqrt(-g) T^r_t dA '
@@ -245,7 +247,7 @@ def analyze(sph_dirs: list[str], eos_table: str, output_dir: str,
                       'f_* = area fractions\n'
                       'time  ' + '  '.join(COLUMNS))
 
-    np.savez(os.path.join(output_dir, f'penrose_profiles_r{_tag(radius)}.npz'),
+    np.savez(Path(output_dir, f'penrose_profiles_r{_tag(radius)}.npz'),
              time=time, theta=res[0]['theta'],
              center=np.array([d['center'] for d in res]),
              **{k: np.array([d[k] for d in res]) for k in PROFILES})
@@ -329,7 +331,6 @@ def plot_penrose(output_dir: str, radii: list[float] = DEFAULT_RADII,
   Returns:
   None.
   """
-  from .plots import plt
   from matplotlib.lines import Line2D
 
   t_bh, _, om_bh = load_horizon(horizon_file)
@@ -338,13 +339,13 @@ def plot_penrose(output_dir: str, radii: list[float] = DEFAULT_RADII,
   # Load the data.
   data = {}
   for radius in sorted(set(float(r) for r in radii)):
-    path = os.path.join(output_dir, f'penrose_r{_tag(radius)}.txt')
+    path = Path(output_dir, f'penrose_r{_tag(radius)}.txt')
     if not os.path.exists(path):
       print(f'  {_style("$", _DIM)} No {_style(path, _CYAN)}; skipping r = {radius:g}.')
       continue
     d = np.atleast_2d(np.loadtxt(path))
     ts = {'time': d[:, 0], **{k: d[:, i + 1] for i, k in enumerate(COLUMNS)}}
-    prof = dict(np.load(os.path.join(output_dir, f'penrose_profiles_r{_tag(radius)}.npz')))
+    prof = dict(np.load(Path(output_dir, f'penrose_profiles_r{_tag(radius)}.npz')))
     data[radius] = (ts, prof)
   if not data:
     print(f'  {_style("$", _DIM)} Nothing to plot!')
@@ -394,7 +395,7 @@ def plot_penrose(output_dir: str, radii: list[float] = DEFAULT_RADII,
   axes[0].set_title(r'Penrose process: $\dot E_H < 0$, $\dot J_H < 0$, $\eta > 1$',
                     fontsize=10)
 
-  savefig(fig, os.path.join(output_dir, 'fig_penrose_fluxes.png'))
+  savefig(fig, Path(output_dir, 'fig_penrose_fluxes.png'))
 
   # ------- TIME-AVERAGED theta PROFILES -------
   for radius, (_, prof) in data.items():
@@ -442,7 +443,7 @@ def plot_penrose(output_dir: str, radii: list[float] = DEFAULT_RADII,
     axes[0].set_title(f'$r = {radius:g}\\,M_\\odot$, time-averaged, '
                       f'$\\omega_H = {om_H:.4f}$', fontsize=9)
 
-    savefig(fig, os.path.join(output_dir, f'fig_penrose_profiles_r{_tag(radius)}.png'))
+    savefig(fig, Path(output_dir, f'fig_penrose_profiles_r{_tag(radius)}.png'))
 
   _plot_noether(output_dir, data, t_merger)
 
@@ -460,7 +461,6 @@ def _plot_noether(output_dir: str, data: dict, t_merger: float | None) -> None:
   Returns:
   None.
   """
-  from .plots import plt
 
   t_ms, xlabel = time_axis(t_merger)
   for radius, (ts, prof) in data.items():
@@ -505,7 +505,7 @@ def _plot_noether(output_dir: str, data: dict, t_merger: float | None) -> None:
     ax.legend(fontsize=9, frameon=False, ncol=3)
 
     axes[0].set_title(f'Noether current $P^\\mu = -T^\\mu_{{\\ t}}$, $r = {radius:g}\\,M_\\odot$', fontsize=9)
-    savefig(fig, os.path.join(output_dir, f'fig_penrose_noether_r{_tag(radius)}.png'))
+    savefig(fig, Path(output_dir, f'fig_penrose_noether_r{_tag(radius)}.png'))
 
 
 # =============================================================
@@ -545,7 +545,6 @@ def _slice_worker(task: tuple) -> None:
   from kplot.utils.bin3d import slice_cells
   from kplot.volume.cells import read_blocks
   from ..utils.constants import MSUN_TO_MS
-  from .plots import plt
 
   snapshot, c, coeffs = task
   snap, time = int(snapshot.tag), snapshot.time
@@ -617,7 +616,7 @@ def _slice_worker(task: tuple) -> None:
   ax.set_ylabel(r'$z - z_\mathrm{BH}$ [$M_\odot$]')
   ax.set_title(f'$t = {time * MSUN_TO_MS:.2f}$ ms; cyan: ergosphere, orange: $u^r = 0$',
                fontsize=9)
-  savefig(fig, os.path.join(output_dir, f'fig_penrose_noether_slice_{snap:05d}.png'),
+  savefig(fig, Path(output_dir, f'fig_penrose_noether_slice_{snap:05d}.png'),
           tight=False)
 
 

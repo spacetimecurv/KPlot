@@ -78,6 +78,7 @@ The written scalars are:
 import argparse
 import json
 import os
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
@@ -528,7 +529,7 @@ def _process_snapshot_disk(args: tuple) -> None:
       vprof[k][i] = binned_wquantile(z_idx, q[a][ok], w_a, nbins, 0.5)
     g = np.isfinite(gbg[a][ok])
     vprof["Gbg"][i] = binned_wquantile(z_idx[g], gbg[a][ok][g], w_a[g], nbins, 0.5)
-  np.savez(os.path.join(outdir, "parker", f"disk_vprof_{snapshot}.npz"),
+  np.savez(Path(outdir, "parker", f"disk_vprof_{snapshot}.npz"),
            R=np.asarray(vprof_R, dtype=float), zR=0.5 * (z_edges[:-1] + z_edges[1:]), **vprof)
   # The loop variables still reference the last arrays they iterated over
   # (newcomb, gamma1); drop them too, or the del below frees nothing.
@@ -536,7 +537,7 @@ def _process_snapshot_disk(args: tuple) -> None:
   del p_idx, p_in, dVp, i_in, m, i_m, buoy_ok, gamma1, vprof # Free up memory.
 
   keys = list(parker_prof.keys())
-  with open(os.path.join(outdir, "parker", f"disk_parker_{snapshot}.csv"), "w") as fp:
+  with open(Path(outdir, "parker", f"disk_parker_{snapshot}.csv"), "w") as fp:
     fp.write(",".join(keys) + "\n")
     for b in range(nbins):
       fp.write(",".join(f"{np.asarray(parker_prof[k])[b]:.8e}" for k in keys) + "\n")
@@ -598,7 +599,7 @@ def _process_snapshot_disk(args: tuple) -> None:
                "Bx": Bx, "Bz": Bz, "vx": vcx, "vz": vcz}
   slices = plane((0, 1, 2), center[2], base, "xy")
   slices.update(plane((0, 2, 1), center[1], {**base, **parker_fd}, "xz"))
-  np.savez(os.path.join(outdir, "slices", f"disk_slices_{snapshot}.npz"), u=u, **slices)
+  np.savez(Path(outdir, "slices", f"disk_slices_{snapshot}.npz"), u=u, **slices)
   del Q_loc, Qtot_loc, rho_cells, base, parker_fd, slices, parker, parker_ok, gbg, newcomb, \
       newcomb_ok, Bx, Bz, vcx, vcz # Free up memory.
 
@@ -976,32 +977,33 @@ def _process_snapshot_disk(args: tuple) -> None:
   }
 
   keys = list(prof.keys())
-  with open(os.path.join(outdir, "profiles", f"disk_profiles_{snapshot}.csv"), "w") as fp:
+  with open(Path(outdir, "profiles", f"disk_profiles_{snapshot}.csv"), "w") as fp:
     fp.write(",".join(keys) + "\n")
     for b in range(nbins):
       fp.write(",".join(f"{np.asarray(prof[k])[b]:.8e}" for k in keys) + "\n")
 
-  with open(os.path.join(outdir, "histograms", f"disk_histograms_{snapshot}.csv"), "w") as fp:
+  with open(Path(outdir, "histograms", f"disk_histograms_{snapshot}.csv"), "w") as fp:
     fp.write("quantity,bin_lo,bin_hi,disk_mass_MSUN_CGS\n")
     for name, (ee, hh) in hists.items():
       for b in range(len(hh)):
         fp.write(f"{name},{ee[b]:.8e},{ee[b + 1]:.8e},{hh[b]:.8e}\n")
 
-  np.savez(os.path.join(outdir, "jrho", f"disk_jrho_{snapshot}.npz"), **jrho_hists)
+  np.savez(Path(outdir, "jrho", f"disk_jrho_{snapshot}.npz"), **jrho_hists)
 
   # The scalars go last and are renamed into place only once complete: their
   # presence marks the snapshot as done (see analyze()).
   path = scalars_path(outdir, snapshot)
-  with open(path + ".tmp", "w") as fp:
+  tmp = path.with_name(path.name + ".tmp")
+  with open(tmp, "w") as fp:
     json.dump(scalars, fp, indent=2)
-  os.replace(path + ".tmp", path)
+  os.replace(tmp, path)
 
   if print_memory:
     print(f"{_style('$', _DIM)} [pid {os.getpid()}] {_style(snapshot, _BOLD)}: {len(rho)}/{ncells_total} cells kept, "
           f"peak RSS {peak_rss_gb():.2f} GB", flush=True)
 
 
-def scalars_path(outdir: str, snapshot: str) -> str:
+def scalars_path(outdir: str, snapshot: str) -> Path:
   """
   Scalars file of a snapshot; it is written last, so it marks a finished snapshot.
 
@@ -1012,7 +1014,7 @@ def scalars_path(outdir: str, snapshot: str) -> str:
   Returns:
   <outdir>/scalars/disk_scalars_<snapshot>.json.
   """
-  return os.path.join(outdir, "scalars", f"disk_scalars_{snapshot}.json")
+  return Path(outdir, "scalars", f"disk_scalars_{snapshot}.json")
 
 
 # =============================================================
@@ -1235,12 +1237,12 @@ def analyze(args: argparse.Namespace) -> None:
   print(f"{_style('$', _DIM)} Processing {_style(len(worker_args), _BOLD)} snapshots with n_worker={_style(n_workers, _BOLD)}...")
 
   # Make directories.
-  os.makedirs(os.path.join(args.outdir, "scalars"), exist_ok=True)
-  os.makedirs(os.path.join(args.outdir, "profiles"), exist_ok=True)
-  os.makedirs(os.path.join(args.outdir, "histograms"), exist_ok=True)
-  os.makedirs(os.path.join(args.outdir, "jrho"), exist_ok=True)
-  os.makedirs(os.path.join(args.outdir, "slices"), exist_ok=True)
-  os.makedirs(os.path.join(args.outdir, "parker"), exist_ok=True)
+  os.makedirs(Path(args.outdir, "scalars"), exist_ok=True)
+  os.makedirs(Path(args.outdir, "profiles"), exist_ok=True)
+  os.makedirs(Path(args.outdir, "histograms"), exist_ok=True)
+  os.makedirs(Path(args.outdir, "jrho"), exist_ok=True)
+  os.makedirs(Path(args.outdir, "slices"), exist_ok=True)
+  os.makedirs(Path(args.outdir, "parker"), exist_ok=True)
 
   # Parallel snapshot loop.
   pool_map(_process_snapshot_disk, worker_args, n_workers,

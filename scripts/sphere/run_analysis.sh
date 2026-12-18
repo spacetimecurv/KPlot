@@ -3,10 +3,10 @@
 # run_analysis.sh  -  KPlot spherical-surface ejecta + Poynting + neutrino analysis script
 #
 # Usage:
-#   bash run_analysis.sh [--ejecta] [--poynting] [--neutrino] [--plot] [--all]
+#   bash run_analysis.sh [--ejecta] [--poynting] [--neutrino] [--all]
 #
-# With no flags all steps (merger time, ejecta, poynting, neutrino, plot) are run.
-# Without a merger in the waveform the ejecta and plot steps are skipped.
+# With no flags all steps (merger time, ejecta, poynting, neutrino) are run; each
+# module writes its own figures. Without a merger the ejecta step is skipped.
 # The butterfly diagram has its own driver: run_butterfly.sh.
 #
 # Thin wrapper around the kplot.sphere analysis modules.  All analysis logic
@@ -55,16 +55,10 @@ fi
 JOBNAME="$(_cfg_get jobname)"
 RADIUS="$(_cfg_get radius)"
 WF_RADIUS="$(_cfg_get wf_radius)"
-PLOT_FROM_MERGER="$(_cfg_get plot_from_merger)"
 T_POST_MS="$(_cfg_get t_post_ms)"
 DFLOOR="$(_cfg_get dfloor)"
 N_WORKERS="$(_cfg_get n_workers)"
 PER_ITERATION_OUT="$(_cfg_get per_iteration_out)"
-POYNTING="$(_cfg_get poynting)"
-YE_EVO="$(_cfg_get ye_evo)"
-YE_THETA_EVO="$(_cfg_get ye_theta_evo)"
-VINF_EVO="$(_cfg_get vinf_evo)"
-VINF_THETA_EVO="$(_cfg_get vinf_theta_evo)"
 
 # Directory where all output txt/npy/pdf files will be written.
 OUTPUT_DIR="${SIMPATH}/$(printf '%gM_%gms' "${RADIUS:-300}" "${T_POST_MS:-25}")"
@@ -86,18 +80,17 @@ fi
 # -----------------------------------------------------------------------------
 # ARG PARSING
 # -----------------------------------------------------------------------------
-RUN_EJECTA=0; RUN_POYNTING=0; RUN_NEUTRINO=0; RUN_PLOT=0
+RUN_EJECTA=0; RUN_POYNTING=0; RUN_NEUTRINO=0
 if [[ $# -eq 0 ]]; then
-  RUN_EJECTA=1; RUN_POYNTING=1; RUN_NEUTRINO=1; RUN_PLOT=1
+  RUN_EJECTA=1; RUN_POYNTING=1; RUN_NEUTRINO=1
 fi
 for arg in "$@"; do
   case "$arg" in
     --ejecta)    RUN_EJECTA=1    ;;
     --poynting)  RUN_POYNTING=1  ;;
     --neutrino)  RUN_NEUTRINO=1  ;;
-    --plot)      RUN_PLOT=1      ;;
-    --all)       RUN_EJECTA=1; RUN_POYNTING=1; RUN_NEUTRINO=1; RUN_PLOT=1 ;;
-    *) echo "Unknown flag: $arg"; echo "Usage: $0 [--ejecta] [--poynting] [--neutrino] [--plot] [--all]"; exit 1 ;;
+    --all)       RUN_EJECTA=1; RUN_POYNTING=1; RUN_NEUTRINO=1 ;;
+    *) echo "Unknown flag: $arg"; echo "Usage: $0 [--ejecta] [--poynting] [--neutrino] [--all]"; exit 1 ;;
   esac
 done
 
@@ -174,9 +167,11 @@ T_MERGER_MSUN="$(awk '!/^#/ && NF {print $1; exit}' "${MERGER_FILE}")"
 if [[ -n "${T_MERGER_MSUN}" ]]; then
   echo "  T_merger = ${T_MERGER_MSUN} M_sun"
 else
-  echo "  No merger found: skipping the ejecta and plot steps."
-  RUN_EJECTA=0; RUN_PLOT=0
+  echo "  No merger found: skipping the ejecta step."
+  RUN_EJECTA=0
 fi
+TM_ARGS=()
+[[ -n "${T_MERGER_MSUN}" ]] && TM_ARGS=(--t-merger "${T_MERGER_MSUN}")
 
 # -----------------------------------------------------------------------------
 # STEP 1 + 2 + 3: EJECTA, POYNTING and NEUTRINO  (run concurrently - they
@@ -205,6 +200,7 @@ if [[ $RUN_POYNTING -eq 1 ]]; then
   _kplot kplot-sphere-poynting kplot.sphere.poynting \
     "${SPH_ARGS[@]}" \
     --output-dir "${OUTPUT_DIR}" \
+    "${TM_ARGS[@]+"${TM_ARGS[@]}"}" \
     "${COMMON_ARGS[@]+"${COMMON_ARGS[@]}"}" &
   POYNTING_PID=$!
 fi
@@ -214,6 +210,7 @@ if [[ $RUN_NEUTRINO -eq 1 ]]; then
   _kplot kplot-sphere-neutrinos kplot.sphere.neutrinos \
     "${SPH_ARGS[@]}" \
     --output-dir "${OUTPUT_DIR}" \
+    "${TM_ARGS[@]+"${TM_ARGS[@]}"}" \
     "${COMMON_ARGS[@]+"${COMMON_ARGS[@]}"}" &
   NEUTRINO_PID=$!
 fi
@@ -226,25 +223,6 @@ if [[ -n "${POYNTING_PID}" ]]; then
 fi
 if [[ -n "${NEUTRINO_PID}" ]]; then
   wait "${NEUTRINO_PID}" && echo "-- Neutrino done --" || { echo "ERROR: neutrino failed"; exit 1; }
-fi
-
-# -----------------------------------------------------------------------------
-# STEP 4: PLOT
-# -----------------------------------------------------------------------------
-if [[ $RUN_PLOT -eq 1 ]]; then
-  echo ""
-  echo "-- Plotting -------------------------------------------------"
-  PLOT_ARGS=(--output-dir "${OUTPUT_DIR}" --t-merger "${T_MERGER_MSUN}")
-  [[ -n "${RADIUS}" ]] && PLOT_ARGS+=(--radius "${RADIUS}")
-  [[ "${PLOT_FROM_MERGER}" == "1" ]] && PLOT_ARGS+=(--from-merger)
-  [[ -n "${N_WORKERS}" ]] && PLOT_ARGS+=(--nprocs "${N_WORKERS}")
-  [[ "${POYNTING}" == "1" ]] && PLOT_ARGS+=(--poynting)
-  [[ "${YE_EVO}" == "1" ]] && PLOT_ARGS+=(--ye-evo)
-  [[ "${YE_THETA_EVO}" == "1" ]] && PLOT_ARGS+=(--ye-theta-evo)
-  [[ "${VINF_EVO}" == "1" ]] && PLOT_ARGS+=(--vinf-evo)
-  [[ "${VINF_THETA_EVO}" == "1" ]] && PLOT_ARGS+=(--vinf-theta-evo)
-  _kplot kplot-sphere-plot kplot.sphere.plots "${PLOT_ARGS[@]}"
-  echo "-- Plotting done --------------------------------------------"
 fi
 
 echo ""

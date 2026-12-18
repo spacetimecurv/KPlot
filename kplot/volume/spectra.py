@@ -10,6 +10,7 @@ Needs the fields in FIELDS from 3D bin dumps of any output block (e.g. mhd_w_bcc
 # Built-in libraries.
 import os
 import argparse
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
@@ -244,13 +245,14 @@ def _process_snapshot_spectra(args: tuple) -> None:
   # Save this snapshot's spectra to its own file. It is renamed into place only
   # once complete, so its presence marks the snapshot as done (see analyze()).
   out_path = spectrum_path(outdir, snapshot)
-  np.savetxt(out_path + ".tmp", np.c_[kr_mhd, powerv_mhd, powerb_mhd, powerke_mhd],
+  tmp = out_path.with_name(out_path.name + ".tmp")
+  np.savetxt(tmp, np.c_[kr_mhd, powerv_mhd, powerb_mhd, powerke_mhd],
              header=f"Time = {time}\n0:k    1:P_v    2:P_B    3:P_KE",
              comments="# ")
-  os.replace(out_path + ".tmp", out_path)
+  os.replace(tmp, out_path)
 
 
-def spectrum_path(outdir: str, snapshot: str) -> str:
+def spectrum_path(outdir: str, snapshot: str) -> Path:
   """
   Spectrum file of a snapshot.
 
@@ -261,7 +263,7 @@ def spectrum_path(outdir: str, snapshot: str) -> str:
   Returns:
   <outdir>/spectra/spectrum_<snapshot>.txt.
   """
-  return os.path.join(outdir, "spectra", f"spectrum_{snapshot}.txt")
+  return Path(outdir, "spectra", f"spectrum_{snapshot}.txt")
 
 
 def analyze(args: argparse.Namespace) -> None:
@@ -312,7 +314,7 @@ def analyze(args: argparse.Namespace) -> None:
   print(f"  {_style('$', _DIM)} Processing {_style(len(worker_args), _BOLD)} snapshots with n_worker={_style(n_workers, _BOLD)}...")
 
   # Make directories.
-  os.makedirs(os.path.join(args.outdir, "spectra"), exist_ok=True)
+  os.makedirs(Path(args.outdir, "spectra"), exist_ok=True)
 
   # Parallel snapshot loop.
   pool_map(_process_snapshot_spectra, worker_args, n_workers,

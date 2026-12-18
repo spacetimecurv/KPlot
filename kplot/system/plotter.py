@@ -25,12 +25,12 @@ Import necessary standard libraries.
 # Built-in libraries.
 import argparse
 import functools
-import glob
 import multiprocessing
 import os
 import re
 import configparser
 from collections.abc import Callable
+from pathlib import Path
 
 # Import necessary third-party libraries.
 import matplotlib
@@ -425,7 +425,7 @@ def glob_bin_files(directory: str, prefix: str) -> list[str]:
   """
   # If there is no 'bin' directory, then directly search in the parent folder.
   for sub in ("bin", ""):
-    files = glob.glob(os.path.join(directory, sub, f"{prefix}.?????.bin"))
+    files = [str(p) for p in Path(directory, sub).glob(f"{prefix}.?????.bin")]
     if files:
       return sorted(files)
   return []
@@ -842,8 +842,7 @@ def collect_combined_frames(output_dirs: list[str], file_prefix: str | list[str]
       for xy_fpath, pre in zip(xy_fpaths, comp_prefixes):
         m = re.search(r'\.(\d{5})\.bin$', os.path.basename(xy_fpath))
         if m:
-          candidates.append(os.path.join(os.path.dirname(xy_fpath),
-                                         f"{pre}.{m.group(1)}.bin"))
+          candidates.append(str(Path(xy_fpath).with_name(f"{pre}.{m.group(1)}.bin")))
       if len(candidates) == len(comp_prefixes) and all(c in xz_file_set for c in candidates):
         xz_fpaths = candidates
     result.append((global_idx, xy_fpaths, xz_fpaths))
@@ -881,7 +880,7 @@ def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath:
   ax.set_xlim(np.min(time), np.max(time))
   if logy:
     ax.set_yscale("log")
-  fig.savefig(os.path.join(figpath, fname), dpi=150)
+  fig.savefig(Path(figpath, fname), dpi=150)
   plt.close(fig)
   print(f"  {_style('$', _DIM)} Saved {_style(fname, _CYAN)}...")
 
@@ -1320,9 +1319,10 @@ def _render_frame_worker_all(kw: dict) -> None:
     ax.set_title(time_title(base_xy.time, time_scale, time_tex, t_merger))
     fig.tight_layout()
 
-  out = os.path.join(figpath, f"{out_prefix}_{global_idx:05d}.png")
-  fig.savefig(out + ".tmp", format="png", dpi=200, bbox_inches='tight')
-  os.replace(out + ".tmp", out)
+  out = Path(figpath, f"{out_prefix}_{global_idx:05d}.png")
+  tmp = out.with_name(out.name + ".tmp")
+  fig.savefig(tmp, format="png", dpi=200, bbox_inches='tight')
+  os.replace(tmp, out)
   plt.close(fig)
 
 
@@ -1425,12 +1425,12 @@ def render_frames_all(output_dirs: list[str], figpath: str, file_prefix: str | l
   if out_prefix is None:
     out_prefix = f"frame_{var_name.replace(':', '_')}"
 
-  outdir = os.path.join(figpath, subdir) if subdir else figpath
+  outdir = Path(figpath, subdir) if subdir else figpath
   os.makedirs(outdir, exist_ok=True)
 
   if skip_existing:
     frames = [(gi, xy, xz) for gi, xy, xz in frames
-              if not os.path.exists(os.path.join(outdir, f"{out_prefix}_{gi:05d}.png"))]
+              if not os.path.exists(Path(outdir, f"{out_prefix}_{gi:05d}.png"))]
     if not frames:
       print(f"  {_style('$', _DIM)} All frames already exist, skipping '{_style(var_name, _BOLD)}'...")
       return
@@ -1671,7 +1671,7 @@ class SystemPlotter:
 
     # Paths and file names/prefixes.
     self.simpath       = simpath
-    self.figpath       = figpath or os.path.join(simpath, "Figs")
+    self.figpath       = figpath or Path(simpath, "Figs")
     self.jobname       = jobname
     self.batchtools    = batchtools
 
@@ -1785,7 +1785,7 @@ class SystemPlotter:
     """
     plane = plane or self.plane
     if self._slices is None:
-      dirs = [os.path.join(d, "bin") if os.path.isdir(os.path.join(d, "bin")) else d
+      dirs = [Path(d, "bin") if os.path.isdir(Path(d, "bin")) else d
               for d in self.output_dirs]
       self._slices = [st for st in scan(dirs, "bin", self.jobname) if st.plane is not None]
     out = []

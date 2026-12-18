@@ -45,9 +45,11 @@ Command line:
 # =============================================================
 # Built-in libraries.
 import os
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
+import matplotlib.pyplot as plt
 
 # KPlot utility.
 from kplot.system.horizon import HorizonFinder
@@ -151,14 +153,14 @@ def analyze(sph_dirs: list[str], output_dir: str, radii: list[float] = DEFAULT_R
 
   # The center is the same for every radius of a snapshot; keep one row each.
   centers = {r['time']: r for res in results.values() for r in res}
-  save_centers(os.path.join(output_dir, 'sphere_center_mad.txt'),
+  save_centers(Path(output_dir, 'sphere_center_mad.txt'),
                [centers[t] for t in sorted(centers)])
 
   for radius, res in results.items():
     if not res:
       continue
     rows = np.array([[r['time']] + [r[k] for k in COLUMNS] for r in res])
-    path = os.path.join(output_dir, f'mad_r{_tag(radius)}.txt')
+    path = Path(output_dir, f'mad_r{_tag(radius)}.txt')
     np.savetxt(path, rows, fmt='%.8e',
                header=f'r = {radius:g} M_sun, code units (G = c = M_sun = 1, '
                       'Heaviside-Lorentz B)\n'
@@ -228,7 +230,7 @@ def _load_mad(output_dir: str, radius: float) -> dict | None:
   Returns:
   {'time', *COLUMNS}, or None if the file does not exist.
   """
-  path = os.path.join(output_dir, f'mad_r{_tag(radius)}.txt')
+  path = Path(output_dir, f'mad_r{_tag(radius)}.txt')
   if not os.path.exists(path):
     return None
   data = np.atleast_2d(np.loadtxt(path))
@@ -318,7 +320,6 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
   Returns:
   None.
   """
-  from .plots import plt
   from matplotlib.colors import Normalize
 
   if horizon_file is None and m_bh is None:
@@ -358,7 +359,7 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
     d = derive(mad, radius, t_bh, m_bh_hist, m_bh, lnu, lnu_radius, t_avg)
     derived[radius] = d
 
-    path = os.path.join(output_dir, f'mad_derived_r{_tag(radius)}.txt')
+    path = Path(output_dir, f'mad_derived_r{_tag(radius)}.txt')
     np.savetxt(path, np.column_stack([d[k] for k in
                ('time', 'M_BH', 'Mdot_Msun_s', 'phi_HL', 'phi_G', 'phi_G_in',
                 'Lnu', 'eta')]),
@@ -420,7 +421,7 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
   axes[-1].set_xlabel(xlabel)
   axes[0].set_title(rf'window average {t_avg_ms:g} ms; dotted: $\phi$ from inflow only',
                     fontsize=9)
-  savefig(fig, os.path.join(output_dir, 'fig_mad.png'))
+  savefig(fig, Path(output_dir, 'fig_mad.png'))
 
   # ------- EFFICIENCY VS ACCRETION RATE -------
   if not has_eta:
@@ -444,7 +445,7 @@ def plot_mad(output_dir: str, radii: list[float] = DEFAULT_RADII,
   axes[0].set_ylabel(r'$\eta = L_\nu / \langle\dot M\rangle c^2$')
   cbar = fig.colorbar(sc, ax=list(axes), pad=0.02)
   cbar.set_label(xlabel)
-  savefig(fig, os.path.join(output_dir, 'fig_eta_mdot.png'), tight=False)
+  savefig(fig, Path(output_dir, 'fig_eta_mdot.png'), tight=False)
 
 
 # =============================================================

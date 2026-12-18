@@ -19,6 +19,7 @@ from scipy.integrate import cumulative_trapezoid
 
 # KPlot utility.
 from kplot.utils.catalog import load_file_segments
+from kplot.utils.constants import CLIGHT_KMS
 from kplot.utils.plotting import STYLE
 from kplot.utils.style import _style, _DIM, _CYAN
 
@@ -474,8 +475,6 @@ class Waveform:
     if self.psi4_data is None or self.t_merger is None:
       print(f"  {_style('$', _DIM)} Skipping kick: no waveform data or no merger!")
       return
-
-    CLIGHT_KMS = 299792.458
 
     # Compute hdot_lm.
     cut = self.Omega / np.pi if cutoff is None else cutoff

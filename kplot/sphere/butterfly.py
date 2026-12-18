@@ -26,9 +26,11 @@ Command line:
 # =============================================================
 # Built-on libraries.
 import os
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
+import matplotlib.pyplot as plt
 
 # KPlot utility.
 from kplot.utils.cli import require_sph, sphere_parser
@@ -91,13 +93,13 @@ def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS
   bphi_theta_arr = stack(res, 'bphi_theta')  # (Nt, Ntheta)
 
   os.makedirs(output_dir, exist_ok=True)
-  save_centers(os.path.join(output_dir, 'sphere_center_butterfly.txt'), res)
+  save_centers(Path(output_dir, 'sphere_center_butterfly.txt'), res)
   print(f'  {_style("$", _DIM)} Peak |<b^phi>|: {np.abs(bphi_theta_arr).max():.6e} (code units)')
 
-  np.save(os.path.join(output_dir, 'butterfly_bphi.npy'), bphi_theta_arr)
-  np.savetxt(os.path.join(output_dir, 'time_sph_butterfly.txt'), time_arr,
+  np.save(Path(output_dir, 'butterfly_bphi.npy'), bphi_theta_arr)
+  np.savetxt(Path(output_dir, 'time_sph_butterfly.txt'), time_arr,
              header='snapshot times [Msun] (axis 0 of butterfly_bphi.npy)', fmt='%.6e')
-  np.savetxt(os.path.join(output_dir, 'theta_centers_sph_butterfly.txt'), res[0]['theta'],
+  np.savetxt(Path(output_dir, 'theta_centers_sph_butterfly.txt'), res[0]['theta'],
              header='theta [rad] (axis 1 of butterfly_bphi.npy)', fmt='%.6e')
 
   print(f'  {_style("$", _DIM)} All outputs saved to {_style(output_dir, _CYAN)}')
@@ -122,17 +124,16 @@ def plot_butterfly(output_dir: str, radius: float = DEFAULT_RADIUS,
   Returns:
   None.
   """
-  from .plots import edges_from_centers, plt
   from matplotlib.colors import SymLogNorm
 
-  path = os.path.join(output_dir, 'butterfly_bphi.npy')
+  path = Path(output_dir, 'butterfly_bphi.npy')
   if not os.path.exists(path):
     print(f"  {_style('$', _DIM)} No butterfly diagram output found; skipping.")
     return
 
   bphi  = np.load(path) # (Nt, Ntheta)
-  time  = np.loadtxt(os.path.join(output_dir, 'time_sph_butterfly.txt'))
-  theta = np.loadtxt(os.path.join(output_dir, 'theta_centers_sph_butterfly.txt'))
+  time  = np.loadtxt(Path(output_dir, 'time_sph_butterfly.txt'))
+  theta = np.loadtxt(Path(output_dir, 'theta_centers_sph_butterfly.txt'))
 
   vmax = np.abs(bphi).max()
   if vmax <= 0:
@@ -142,8 +143,7 @@ def plot_butterfly(output_dir: str, radius: float = DEFAULT_RADIUS,
   t_ms, xlabel = time_axis(t_merger)
 
   fig, ax = plt.subplots(figsize=(8, 4))
-  mesh = ax.pcolormesh(edges_from_centers(t_ms(time)), edges_from_centers(theta),
-                       bphi.T, cmap='RdBu_r', norm=norm, shading='flat')
+  mesh = ax.pcolormesh(t_ms(time), theta, bphi.T, cmap='RdBu_r', norm=norm, shading='nearest')
   ax.set_xlabel(xlabel)
   ax.set_ylabel(r'$\theta$')
   ax.set_ylim(0.0, np.pi)
@@ -152,7 +152,7 @@ def plot_butterfly(output_dir: str, radius: float = DEFAULT_RADIUS,
 
   cbar = fig.colorbar(mesh, ax=ax, pad=0.01)
   cbar.set_label(r'$\langle b^\phi \rangle$  [code units]')
-  savefig(fig, os.path.join(output_dir, 'fig_butterfly.png'))
+  savefig(fig, Path(output_dir, 'fig_butterfly.png'))
 
 
 # =============================================================

@@ -5,12 +5,12 @@
 # =============================================================
 # Import necessary standard libaries.
 import argparse
-import glob
 import os
 import struct
 import sys
 import time as _time
 from multiprocessing import Pool
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
@@ -171,11 +171,11 @@ def find_checkpoints(simpath: str, batchtools: bool = True) -> list[tuple[str, l
   """
   check_list = []
   for segment in find_segments(simpath, batchtools):
-    rstdir = os.path.join(segment, "rst")
+    rstdir = Path(segment, "rst")
     if not os.path.isdir(rstdir):
       rstdir = segment
-    files = sorted(glob.glob(os.path.join(rstdir, "*.rst")) +
-                    glob.glob(os.path.join(rstdir, "rank_*", "*.rst")))
+    files = sorted(str(p) for p in [*Path(rstdir).glob("*.rst"),
+                                    *Path(rstdir).glob("rank_*/*.rst")])
     check_list.append((segment, files))
 
   return check_list

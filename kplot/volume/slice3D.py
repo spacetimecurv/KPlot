@@ -12,6 +12,7 @@ given, where a block id selects all fields of that block.
 # Built-in libraries.
 import argparse
 import os
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
@@ -46,7 +47,7 @@ def _init_worker(tracker: dict | None) -> None:
   _W_TRACKER = tracker
 
 
-def out_file(outdir: str, tag: str, plane: str, snap: int, half_width: float) -> str:
+def out_file(outdir: str, tag: str, plane: str, snap: int, half_width: float) -> Path:
   """
   Path of the .npz file of one slice.
 
@@ -60,8 +61,7 @@ def out_file(outdir: str, tag: str, plane: str, snap: int, half_width: float) ->
   Returns:
   Path of the .npz file.
   """
-  return os.path.join(outdir, f"{tag}_{plane}",
-                      f"slice_{tag}_{snap:05d}_hw_{half_width:g}.npz")
+  return Path(outdir, f"{tag}_{plane}", f"slice_{tag}_{snap:05d}_hw_{half_width:g}.npz")
 
 
 def _slice_snapshot(task: tuple) -> None:

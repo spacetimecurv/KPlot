@@ -76,6 +76,11 @@ def make_movies(figpath: Path, outdir: Path, prefix: str = "", fps: int = 12,
     if delete_frames:
       for f in frames:
         f.unlink()
+      if not any(folder.iterdir()):
+        folder.rmdir()
+      
+  if delete_frames and not any(figpath.iterdir()):
+    figpath.rmdir()
 
 
 # =============================================================

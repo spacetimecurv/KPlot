@@ -60,8 +60,7 @@ kplot/              the installed Python package
                       meshblocks.py, parfile.py
   sphere/           spherical-surface (sph) extraction analysis
                       ejecta.py, neutrinos.py, poynting.py,
-                      butterfly.py, mad.py, penrose.py,
-                      plots.py, comparison.py
+                      butterfly.py, mad.py, penrose.py
   volume/           3D volume-domain (bin or sph volume) analysis
                       cells.py, disk.py, spectra.py, slice3D.py, plots.py
   utils/            helpers shared by all of the above (see below)
@@ -69,7 +68,7 @@ scripts/            ready-to-edit shell drivers, one folder per workflow
   common.sh         config.ini parser shared by the drivers
   system/           plot_system.sh                                  -> kplot.system
   sphere/           run_analysis.sh, run_butterfly.sh, run_mad.sh,
-                    run_penrose.sh, run_comparison.sh, config.ini   -> kplot.sphere
+                    run_penrose.sh, config.ini                      -> kplot.sphere
   volume/           run_analysis.sh, config.ini                     -> kplot.volume
 examples/           small, self-contained usage examples
 ```
@@ -152,7 +151,7 @@ otherwise default values will be applied.
 (```file_type = sph```) - what crosses the extraction sphere, spanning all
 batchtools ```output-XXXX``` restart segments:
 - ```kplot.system.waveforms``` - merger time from max ```|psi4_22|^2``` of the GW (2,2) mode;
-  without a merger ```run_analysis.sh``` skips the ejecta and plot steps
+  without a merger ```run_analysis.sh``` skips the ejecta step
 - ```kplot.sphere.ejecta``` - ejecta mass flux, ```v_inf```/```theta```/```Y_e``` distributions
   (geodesic and Bernoulli criteria; needs a PyCompOSE HDF5 EOS table)
 - ```kplot.sphere.neutrinos``` - M1 neutrino luminosities and flux-weighted mean
@@ -163,8 +162,6 @@ batchtools ```output-XXXX``` restart segments:
   field vs theta and time (dynamo polarity reversals, cf. arXiv:2211.07158) and its
   figure ```fig_butterfly```; runs independently of the other steps on its own
   (typically inner-disk) radius and needs no merger time
-- ```kplot.sphere.plots``` / ```kplot.sphere.comparison``` - summary figures
-  (```fig_ejecta```, ```fig_neutrino```, ...), and multi-model overlays
 - ```kplot.sphere.mad``` - SANE/MAD state and neutrino cooling efficiency: accretion
   rate and magnetic flux on black-hole centred spheres, the dimensionless flux
   $\phi = \Phi_B / \sqrt{\dot{M} r_g^2}$ (Gaussian units, MAD at $\phi \sim 50$) and
@@ -217,13 +214,13 @@ kplot-sphere-ejecta --sph-dir /path/to/sim/output-0000/sph \
     --eos-table DD2.h5 --output-dir /path/to/sim/analysis \
     --radius 300 --jobname bns --t-merger 3122.5 --t-post-ms 25
 
-# neutrinos (needs rad_m1_E/F/N sph output at the same radius)
+# neutrinos (needs rad_m1_moments sph output at the same radius)
 kplot-sphere-neutrinos --sph-dir /path/to/sim/output-0000/sph \
-    --output-dir /path/to/sim/analysis --radius 300
+    --output-dir /path/to/sim/analysis --radius 300 --t-merger 3122.5
 
-# figures: fig_ejecta.pdf + fig_neutrino.pdf
-kplot-sphere-plot --output-dir /path/to/sim/analysis --t-merger 3122.5 \
-    --radius 300 --from-merger
+# Poynting flux (luminosity + hemisphere movie)
+kplot-sphere-poynting --sph-dir /path/to/sim/output-0000/sph \
+    --output-dir /path/to/sim/analysis --radius 300 --t-merger 3122.5
 
 # butterfly diagram (analysis + figure); --t-merger is optional
 kplot-sphere-butterfly --sph-dir /path/to/sim/output-0000/sph \
@@ -242,17 +239,19 @@ sph_dirs = sorted(glob.glob(f"{simpath}/output-*/sph"))
 wave = Waveform(simpath, radius)
 wave.merger_time()
 
-# ejecta: only the first 25 ms after merger enter the 2-D histogram
+# ejecta: only the first 25 ms after merger enter the histograms
+out = f"{simpath}/analysis"
 if wave.t_merger is not None:
-  t_stop = wave.t_merger + 25.0 * 1e-3 / ejecta.MSUN_TO_S
-  ejecta.analyze(sph_dirs, "DD2.h5", f"{simpath}/analysis",
-                 radius=radius, jobname="bns", t_stop=t_stop, n_workers=8)
+  ejecta.analyze(sph_dirs, "DD2.h5", out, radius=radius, jobname="bns",
+                 t_merger=wave.t_merger, t_post_ms=25.0, n_workers=8)
+  ejecta.plot(out, radius, wave.t_merger)
 
-neutrinos.analyze(sph_dirs, f"{simpath}/analysis", radius=radius, n_workers=8)
+neutrinos.analyze(sph_dirs, out, radius=radius, t_merger=wave.t_merger, n_workers=8)
+neutrinos.plot(out, radius, wave.t_merger)
 ```
 
-Outputs land in ```<simpath>/analysis/``` as plain text (plus ```.npy``` for the 2-D
-```v_inf```-```theta``` histograms), so they can be re-plotted or compared later
+Each module writes its outputs (plain text and HDF5) and its own figures to
+```<simpath>/analysis/```, so the figures can be redrawn with ```plot()``` later
 without re-reading the VTK files.
 
 ### Post-merger disk analysis (volume)

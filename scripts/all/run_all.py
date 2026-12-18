@@ -16,15 +16,20 @@ from pathlib import Path
 from watpy.wave.gwutils import ret_time
 
 # KPlot utility.
+from kplot.sphere import ejecta, neutrinos, poynting
 from kplot.system.history import History
 from kplot.system.horizon import HorizonFinder
 from kplot.system.plotter import SystemPlotter
 from kplot.system.tracker import Tracker
 from kplot.system.waveforms import Waveform
+from kplot.utils.catalog import dump_dirs
 from kplot.utils.cli import get_opt
 from kplot.utils.movie import make_movies
 
 
+# ========================================================
+# Main.
+# ========================================================
 if __name__ == '__main__':
   # -------------------------------------------------
   # 1. Set up the ConfigParser.
@@ -45,9 +50,11 @@ if __name__ == '__main__':
   
   # -------------------------------------------------
   # 2. Read the base parameters.
-  simpath = Path(cp["paths"].get("simpath"))
-  batch   = cp["paths"].getboolean("batchtools")
-  jobname = cp["paths"].get("jobname")
+  simpath = Path(cp["base"].get("simpath"))
+  batch   = get_opt(cp["base"], "batchtools", bool, default=True)
+  jobname = cp["base"].get("jobname")
+  eos_tab = cp["base"].get("eos_table")
+  n_work  = get_opt(cp["base"], "n_workers", int, default=1)
 
   # -------------------------------------------------
   # 3. Create output directory.
@@ -56,6 +63,7 @@ if __name__ == '__main__':
 
   # -------------------------------------------------
   # 4. Waveform data.
+  print("-- 1. Gravitational waveform and kick ---------------------------")
   wave_out    = outdir / "wave"
   wave_out.mkdir(parents=True, exist_ok=True)
   wave_radius = get_opt(cp["waveform"], "radius", float, default=300.0)
@@ -79,6 +87,7 @@ if __name__ == '__main__':
 
   # -------------------------------------------------
   # 5. Horizon data.
+  print("\n-- 2. Horizon ---------------------------------------------------")
   horizon_out   = outdir / "horizon"
   horizon_out.mkdir(parents=True, exist_ok=True)
   horizon_index = get_opt(cp["horizon"], "index", int, default=0)
@@ -89,6 +98,7 @@ if __name__ == '__main__':
 
   # -------------------------------------------------
   # 6. History data.
+  print("\n-- 3. History ---------------------------------------------------")
   history_out = outdir / "history"
   history_out.mkdir(parents=True, exist_ok=True)
   history_kind = get_opt(cp["history"], "kind", lambda v: [x.strip() for x in v.split(",")], default=[])
@@ -98,6 +108,7 @@ if __name__ == '__main__':
   
   # -------------------------------------------------
   # 7. Tracker data and eccentricity.
+  print("\n-- 4. Tracker and Eccentricity ----------------------------------")
   tracker_out = outdir / "tracker"
   tracker_out.mkdir(parents=True, exist_ok=True)
   tracker = Tracker(simpath, jobname, batch)
@@ -111,6 +122,7 @@ if __name__ == '__main__':
 
   # -------------------------------------------------
   # 8. 2D slices.
+  print("\n-- 5. 2D slices -------------------------------------------------")
   fig_out = outdir / "slices"
   fig_out.mkdir(parents=True, exist_ok=True)
 
@@ -152,4 +164,71 @@ if __name__ == '__main__':
     stride=get_opt(cp["plotter"], "movie_stride", int, default=1),
     delete_frames=get_opt(cp["plotter"], "delete_frames", bool, default=False),
   )
+  
+  # -------------------------------------------------
+  # 9. Ejecta data.
+  print("\n-- 6. Ejecta ----------------------------------------------------")
+  ejecta_out  = outdir / "surface"/ "ejecta"
+  ejecta_out.mkdir(parents=True, exist_ok=True)
+
+  sph_dirs    = dump_dirs(str(simpath), "sph", batch)
+  t_post      = get_opt(cp["surface"], "t_post_ms", float)
+  window      = "all" if t_post is None else f"{t_post:g}ms"
+
+  for r in get_opt(cp["surface"], "radius", floats, default=(300.0,)):
+    if not eos_tab or not sph_dirs:
+      print("  Skipping ejecta: needs 'eos_table' in config.ini and sph data!")
+      break
+    try:
+      out_r = ejecta_out / f"r{r:g}_{window}"
+      ejecta.analyze(
+        sph_dirs,
+        eos_table=eos_tab,
+        output_dir=out_r,
+        radius=r,
+        dfloor=get_opt(cp["surface"], "dfloor", float, default=1e-14),
+        t_merger=t_merger,
+        t_post_ms=t_post,
+        jobname=jobname,
+        n_workers=n_work,
+        widths={q: get_opt(cp["surface"], f"d_{q}", float) for q in ejecta.BINS},
+        per_iteration_out=get_opt(cp["surface"], "per_iteration_out", bool, default=False)
+      )
+      ejecta.plot(out_r, r, t_merger)
+    except (RuntimeError, OSError) as e:
+      print(f"  Skipping ejecta at r = {r:g}: {e}")
+
+  # -------------------------------------------------
+  # 10. Neutrino data.
+  print("\n-- 7. Neutrinos ----------------------------------------------------")
+  neutrino_out  = outdir / "surface"/ "neutrino"
+  neutrino_out.mkdir(parents=True, exist_ok=True)
+  for r in get_opt(cp["surface"], "radius", floats, default=(300.0,)):
+    out_r = neutrino_out / f"r{r:g}_{window}"
+    try:
+      neutrinos.analyze(
+        sph_dirs,
+        out_r,
+        radius=r,
+        t_merger=t_merger,
+        jobname=jobname,
+        n_workers=n_work,
+      )
+      neutrinos.plot(out_r, r, t_merger)
+    except (RuntimeError, OSError) as e:
+      print(f"  Skipping neutrinos at r = {r:g}: {e}")
+
+  # -------------------------------------------------
+  # 11. Poynting data.
+  print("\n-- 8. Poynting ----------------------------------------------------")
+  poynting_out  = outdir / "surface"/ "poynting"
+  poynting_out.mkdir(parents=True, exist_ok=True)
+  for r in get_opt(cp["surface"], "radius", floats, default=(300.0,)):
+    out_r = poynting_out / f"r{r:g}"
+    try:
+      poynting.analyze(sph_dirs, out_r, radius=r, jobname=jobname, n_workers=n_work)
+      poynting.plot(out_r, r, t_merger, stride=get_opt(cp["surface"], "poynting_stride", int, default=1),
+                    movie=get_opt(cp["surface"], "movie", bool, default=False))
+    except (RuntimeError, OSError) as e:
+      print(f"  Skipping Poynting flux at r = {r:g}: {e}")
   

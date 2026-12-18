@@ -4,7 +4,7 @@
 # what crosses the extraction sphere.
 import glob
 
-from kplot.sphere import ejecta, neutrinos, plots, poynting
+from kplot.sphere import ejecta, neutrinos, poynting
 from kplot.system.waveforms import Waveform
 
 SIMPATH = "/path/to/sim"          # parent dir holding the output-XXXX segments
@@ -18,17 +18,15 @@ sph_dirs = sorted(glob.glob(f"{SIMPATH}/output-*/sph"))
 
 # --- Step 0: merger time from the peak of |psi4_22|^2 of the GW (2,2) mode ---
 # The ejecta window and the plots are all referenced to this time.
-# Without a merger the ejecta and plot steps are skipped.
+# Without a merger the ejecta step is skipped.
 wave = Waveform(SIMPATH, RADIUS)
 wave.merger_time()
 wave.write_merger_time(f"{OUTPUT_DIR}/merger_time.txt")
 
-# --- Step 1: ejecta (mass flux, v_inf / theta / Y_e distributions) ---
-# Only the first T_POST_MS after the merger enter the 2-D histogram; the
-# Mej_rate time series always covers every snapshot.
+# --- Step 1: ejecta (mass flux, v_inf / theta / Y_e / s distributions) ---
+# Only the first T_POST_MS after the merger enter the histograms and scalars.
 T_POST_MS = 25.0
 if wave.t_merger is not None:
-  t_stop = wave.t_merger + T_POST_MS * 1e-3 / ejecta.MSUN_TO_S
   ejecta.analyze(
     sph_dirs,
     EOS_TABLE,
@@ -36,21 +34,25 @@ if wave.t_merger is not None:
     radius=RADIUS,
     jobname=JOBNAME,
     dfloor=3e-15,      # density floor used in the simulation [code units]
-    t_stop=t_stop,
+    t_merger=wave.t_merger,
+    t_post_ms=T_POST_MS,
     n_workers=8,       # login node: keep <= 4; compute node: the core count
   )
+  ejecta.plot(OUTPUT_DIR, RADIUS, wave.t_merger)
 
 # --- Step 2: neutrinos (M1 luminosities + mean energies per species) ---
-# Needs rad_m1_E / rad_m1_F / rad_m1_N sph output at the same radius.
+# Needs rad_m1_moments sph output at the same radius.
 neutrinos.analyze(
   sph_dirs,
   OUTPUT_DIR,
   radius=RADIUS,
+  t_merger=wave.t_merger,
   jobname=JOBNAME,
   n_workers=8,
 )
+neutrinos.plot(OUTPUT_DIR, RADIUS, wave.t_merger)
 
-# --- Step 3: Poynting flux ---
+# --- Step 3: Poynting flux (luminosity + hemisphere movie) ---
 poynting.analyze(
   sph_dirs,
   OUTPUT_DIR,
@@ -58,14 +60,4 @@ poynting.analyze(
   jobname=JOBNAME,
   n_workers=8,
 )
-
-# --- Step 4: summary figures -> fig_ejecta.pdf, fig_neutrino.pdf, ... ---
-if wave.t_merger is not None:
-  plots.main([
-    "--output-dir", OUTPUT_DIR,
-    "--t-merger", str(wave.t_merger),
-    "--radius", str(RADIUS),
-    "--from-merger",     # x-axis as t - t_merger [ms] instead of absolute time
-    "--poynting",
-    "--nprocs", "8",
-  ])
+poynting.plot(OUTPUT_DIR, RADIUS, wave.t_merger)

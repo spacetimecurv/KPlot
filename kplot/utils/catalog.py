@@ -11,12 +11,12 @@ different blocks are matched by their cycle.
 # Modules.
 # =============================================================
 # Built-in libraries.
-import glob
 import os
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
@@ -134,8 +134,7 @@ def find_segments(simpath: str, batchtools: bool = True) -> list[str]:
   """
   if not batchtools:
     return [simpath]
-  dirs = sorted(d for d in glob.glob(os.path.join(simpath, "output-[0-9]*"))
-                if os.path.isdir(d))
+  dirs = sorted(str(d) for d in Path(simpath).glob("output-[0-9]*") if d.is_dir())
   return dirs or [simpath]
 
 
@@ -168,7 +167,7 @@ def merge_segments(chunks: list[dict], time_key: str = "time", tol: float = 1e-8
 
 def segment_files(simpath: str, name: str, batchtools: bool = True) -> list[str]:
   """Paths of <simpath>/<name> over all segments ([path] without batchtools)."""
-  files = [os.path.join(s, name) for s in find_segments(simpath, batchtools)]
+  files = [Path(s, name) for s in find_segments(simpath, batchtools)]
   files = [f for f in files if os.path.isfile(f)]
   if not files:
     raise FileNotFoundError(f"No {name} found in the segments of {simpath}!")
@@ -222,7 +221,7 @@ def dump_dirs(simpath: str, kind: str, batchtools: bool = True) -> list[str]:
   """
   out = []
   for seg in find_segments(simpath, batchtools):
-    sub = os.path.join(seg, kind)
+    sub = Path(seg, kind)
     if os.path.isdir(sub):
       out.append(sub)
     elif kind == 'bin' or not batchtools:
@@ -254,7 +253,7 @@ def scan(dirs: list[str], kind: str, jobname: str | None = None) -> list[Stream]
         continue
       if jobname is not None and not fname.startswith(f'{jobname}.'):
         continue
-      by_stem.setdefault(m['stem'], {})[int(m['num'])] = os.path.join(d, fname)
+      by_stem.setdefault(m['stem'], {})[int(m['num'])] = Path(d, fname)
     groups += [(stem, files) for stem, files in sorted(by_stem.items())]
 
   def build(group: tuple) -> Stream:
