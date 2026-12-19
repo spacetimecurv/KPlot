@@ -1267,6 +1267,11 @@ PROFILE_PANELS = [
   ("Omega_rad_s", r"$\Omega$ [rad s$^{-1}$]", True),
 ]
 PARKER_CURVES = [("P_f_unstable", r"$\mathcal{P} < 0$"), ("N_f_unstable", r"$\mathcal{N}_u < 0$")]
+PURPLE         = "#8E6BBF"
+SCALAR_COLORS  = [COLORS[i] for i in (2, 7, 4, 6, 8, 1, 5, 0)] + [PURPLE, COLORS[9]]
+HIST_COLORS    = {q: c for (q, _, _), c in zip(HIST_PANELS, [COLORS[i] for i in (2, 7, 4, 8)])}
+PROFILE_COLORS = {key: c for (key, _, _), c in
+                  zip(PROFILE_PANELS, [COLORS[i] for i in (2, 7, 4, 8)] + [PURPLE, COLORS[6]])}
 Q_CURVES = [("Q_z_p50", r"$Q_z$", 10.0), ("Q_phi_p50", r"$Q_\phi$", 20.0)]
 
 PARKER_SPACETIME_PANELS = [
@@ -1396,9 +1401,10 @@ def _plot_scalars(data: list[dict], t: np.ndarray, xlabel: str, outfile: Path) -
   """
   fig, axes = plt.subplots(4, 2, figsize=(14, 10), sharex=True)
   fig.subplots_adjust(hspace=0.06, wspace=0.3)
+  colors = iter(SCALAR_COLORS)
   for ax, (label, logy, curves, *threshold) in zip(axes.flat, SCALAR_PANELS):
-    for i, (key, name) in enumerate(curves):
-      ax.plot(t, _scalar(data, key), color=COLORS[i], marker="o", ms=3, label=name)
+    for key, name in curves:
+      ax.plot(t, _scalar(data, key), color=next(colors), marker="o", ms=3, label=name)
     for q in threshold:
       ax.axhline(q, color="0.4", ls="--", lw=1.0)
     if len(curves) > 1:
@@ -1484,7 +1490,7 @@ def _frames_histograms(data: list[dict], t: np.ndarray, t_name: str, folder: Pat
     for ax, (q, label, logx) in zip(axes.flat, panels):
       if q in d["hist"]:
         edges, mass = d["hist"][q]
-        ax.stairs(mass, edges, color=COLORS[2], lw=1.5)
+        ax.stairs(mass, edges, color=HIST_COLORS[q], lw=1.5)
       ax.set(xlabel=label, yscale="log", xlim=xlim[q])
       if logx:
         ax.set_xscale("log")
@@ -1571,7 +1577,7 @@ def _frames_profiles(data: list[dict], t: np.ndarray, t_name: str, folder: Path)
     fig, axes = plt.subplot_mosaic(mosaic, figsize=(20, 9), layout="constrained")
     for key, label, logy in PROFILE_PANELS:
       ax = axes[key]
-      ax.plot(R, _resample(d, "cylindrical", "R_mid", key, R), color=COLORS[2])
+      ax.plot(R, _resample(d, "cylindrical", "R_mid", key, R), color=PROFILE_COLORS[key])
       ax.set(xscale="log", xlim=(R[0], R[-1]), xlabel=r"$R$ [$M_\odot$]", ylabel=label)
       if logy:
         ax.set_yscale("log")
