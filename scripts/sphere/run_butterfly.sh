@@ -55,9 +55,11 @@ if [[ -z "${BF_RADIUS}" ]]; then
   echo "ERROR: 'butterfly_radius' is not set in ${CONFIG_FILE}."; exit 1
 fi
 
+read -ra BF_RADII <<< "$(tr, ',()[]' '      ' <<< "${BF_RADIUS}")"
+
 # Directory where the butterfly outputs are written, separate from the
 # ejecta/neutrino results of run_analysis.sh.
-OUTPUT_DIR="${SIMPATH}/butterfly_$(printf '%gM' "${BF_RADIUS}")"
+OUTPUT_DIR="${SIMPATH}/butterfly"
 
 # -- auto-discover all output-*/sph directories (sorted) ----------------------
 SPH_PATTERN="output-*/sph"
@@ -113,6 +115,9 @@ BF_ARGS=(--output-dir "${OUTPUT_DIR}" --radius "${BF_RADIUS}")
 [[ -n "${N_WORKERS}"   ]] && BF_ARGS+=(--n-workers "${N_WORKERS}")
 [[ -n "${BF_T_MERGER}" ]] && BF_ARGS+=(--t-merger  "${BF_T_MERGER}")
 
+RADIUS_ARGS=()
+for r in "${BF_RADII[@]}"; do RADIUS_ARGS+=(--radius "$r"); done
+
 SPH_ARGS=()
 for d in "${SPH_DIRS[@]+"${SPH_DIRS[@]}"}"; do SPH_ARGS+=(--sph-dir "$d"); done
 
@@ -130,7 +135,8 @@ if [[ $RUN_ANALYSIS -eq 1 ]]; then
   PLOT_FLAG=()
   [[ $RUN_PLOT -eq 1 ]] && PLOT_FLAG=(--plot)
   _kplot kplot-sphere-butterfly kplot.sphere.butterfly \
-    "${SPH_ARGS[@]}" "${BF_ARGS[@]}" "${PLOT_FLAG[@]+"${PLOT_FLAG[@]}"}"
+    "${SPH_ARGS[@]}" "${RADIUS_ARGS[@]}" "${BF_ARGS[@]}" "${PLOT_FLAG[@]+"${PLOT_FLAG[@]}"}"
+  echo "  Radii      : ${BF_RADII[*]} Msun"
   echo "-- Butterfly diagram done -----------------------------------"
 elif [[ $RUN_PLOT -eq 1 ]]; then
   echo ""

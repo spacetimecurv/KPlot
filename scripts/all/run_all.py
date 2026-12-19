@@ -16,7 +16,7 @@ from pathlib import Path
 from watpy.wave.gwutils import ret_time
 
 # KPlot utility.
-from kplot.sphere import ejecta, neutrinos, poynting
+from kplot.sphere import ejecta, neutrinos, poynting, butterfly
 from kplot.system.history import History
 from kplot.system.horizon import HorizonFinder
 from kplot.system.plotter import SystemPlotter
@@ -44,7 +44,7 @@ if __name__ == '__main__':
     cp.read_file(f)
 
   for name in ("waveform", "horizon", "history", "tracker", "plotter", 
-               "plotter-sections", "ejecta"):
+               "plotter-sections", "surface", "butterfly"):
     if not cp.has_section(name):
       cp.add_section(name) # uses the defaults
   
@@ -231,4 +231,22 @@ if __name__ == '__main__':
                     movie=get_opt(cp["surface"], "movie", bool, default=False))
     except (RuntimeError, OSError) as e:
       print(f"  Skipping Poynting flux at r = {r:g}: {e}")
+  
+  # -------------------------------------------------
+  # 12. Buttefly diagram.
+  print("\n-- 9. Butterfly ----------------------------------------------------")
+  butterfly_out  = outdir / "surface"/ "butterfly"
+  butterfly_out.mkdir(parents=True, exist_ok=True)
+  try:
+    butterfly.analyze(
+      sph_dirs,
+      butterfly_out,
+      radii=get_opt(cp["butterfly"], "radius", floats, default=(50.0,)),
+      jobname=jobname,
+      n_workers=n_work,
+      rel_tol=get_opt(cp["butterfly"], "rel_tol", float, default=0.05),
+    )
+    butterfly.plot(butterfly_out, t_merger)
+  except (RuntimeError, OSError) as e:
+    print(f". Skipping buttefly diagram: {e}")
   

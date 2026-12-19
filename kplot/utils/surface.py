@@ -29,7 +29,7 @@ import numpy as np
 from kplot.utils.catalog import GAUGE, MAGNETIC, METRIC, find, scan
 from kplot.utils.parallel import pool_map
 from kplot.utils.quadrature import calc_ur, calc_uphi, get_riemann_weights
-from kplot.utils.sph import CENTER_TOL, Shell, SphDump, dup_correction
+from kplot.utils.sph import CENTER_TOL, RADIUS_TOL, Shell, SphDump, dup_correction
 from kplot.utils.style import _style, _DIM, _BOLD
 
 
@@ -365,6 +365,57 @@ def run(sph_dirs: list, jobname: str | None, radii: float | list, compute: Calla
                      initializer=_init, initargs=(compute, ctx))
   return {radius: sorted((r[radius] for r in results if radius in r), key=lambda d: d['time'])
           for radius in radii}
+
+
+def nearest_radii(sph_dirs: list, jobname: str | None, radii: float | list,
+                  fields: tuple = MHD_FIELDS, rel_tol: float = 0.05) -> dict:
+  """
+  Map every requested radius to a stored surface holding all 'fields', e.g. for 
+  3D sph output on a radial grid that does not have the exact radius.
+
+  Parameters:
+  sph_dirs     (float): list of the AthenaK output-XXXX/sph directories.
+  jobname        (str): only use the dumps named <jobname>.*.
+  radii (float | list): requested radius or list of radii [Msun].
+  fields       (tuple): fields that must be stored at the surface.
+  rel_tol      (float): largest accepted relative distance to the nearest surface.
+
+  Returns:
+  dict {requested radius: stored radius}.
+
+  Raises:
+  RuntimeError if no requested radius has a surface.
+  """
+  avail = {}
+  for s in scan(sph_dirs, 'sph', jobname):
+    for r in s.radii:
+      avail.setdefault(round(float(r), 4), set()).update(s.fields)
+  stored = np.array(sorted(r for r, f in avail.items() if set(fields) <= f))
+
+  out = {}
+  for r in sorted(set(float(r) for r in np.atleast_1d(radii))):
+    if not stored.size:
+      break
+    near = float(stored[np.argmin(np.abs(stored - r))])
+    if abs(near - r) <= RADIUS_TOL:
+      near = r
+    elif abs(near - r) > rel_tol * r:
+      print(f"  {_style('$', _DIM)} No surface within {100 * rel_tol:g}% of r = {r:g} "
+            f"(nearest: {near:g}); skipping.")
+      continue
+    else:
+      print(f"  {_style("$", _DIM)} r = {r:g} is not stored; using the nearest surface "
+            f"r = {near:g}.")
+    if near in out.values():
+      print(f"  {_style("$", _DIM)} r = {r:g} maps to the same surface as another radius; "
+            "skipping.")
+      continue
+    out[r] = near
+
+  if not out:
+    raise RuntimeError(f"No sph surface holds all of {', '.join(fields)} near "
+                       f"r = {', '.join(f'{r:g}' for r in np.atleast_1d(radii))}.")
+  return out
 
 
 # =============================================================
