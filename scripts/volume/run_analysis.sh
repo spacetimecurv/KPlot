@@ -89,13 +89,10 @@ BOUND_CRITERION="$(_cfg_get bound_criterion)"
 R_DISK_MAX="$(_cfg_get r_disk_max)"
 NBINS="$(_cfg_get nbins)"
 RMAX="$(_cfg_get rmax)"
-SLICE_EXTENT="$(_cfg_get slice_extent)"
-SLICE_NPTS="$(_cfg_get slice_npts)"
 PARKER_DIR="$(_cfg_get parker_dir)"
 PARKER_EPS="$(_cfg_get parker_eps)"
 PARKER_RMAX="$(_cfg_get parker_rmax)"
 PARKER_SMOOTH="$(_cfg_get parker_smooth)"
-VPROF_R="$(_cfg_get vprof_R)"
 WIN_RAD="$(_cfg_get window_radius)"
 TAR_DX="$(_cfg_get target_dx)"
 N_WORKERS="$(_cfg_get n_workers)"
@@ -164,13 +161,10 @@ esac
 [[ -n "${R_DISK_MAX}"      ]] && DISK_ARGS+=(--r-disk-max      "${R_DISK_MAX}")
 [[ -n "${NBINS}"           ]] && DISK_ARGS+=(--nbins           "${NBINS}")
 [[ -n "${RMAX}"            ]] && DISK_ARGS+=(--rmax            "${RMAX}")
-[[ -n "${SLICE_EXTENT}"    ]] && DISK_ARGS+=(--slice-extent    "${SLICE_EXTENT}")
-[[ -n "${SLICE_NPTS}"      ]] && DISK_ARGS+=(--slice-npts      "${SLICE_NPTS}")
 [[ -n "${PARKER_DIR}"      ]] && DISK_ARGS+=(--parker-dir      "${PARKER_DIR}")
 [[ -n "${PARKER_EPS}"      ]] && DISK_ARGS+=(--parker-eps      "${PARKER_EPS}")
 [[ -n "${PARKER_RMAX}"     ]] && DISK_ARGS+=(--parker-rmax     "${PARKER_RMAX}")
 [[ -n "${PARKER_SMOOTH}"   ]] && DISK_ARGS+=(--parker-smooth   "${PARKER_SMOOTH}")
-[[ -n "${VPROF_R}"         ]] && DISK_ARGS+=(--vprof-R         "${VPROF_R}")
 [[ -n "${N_WORKERS}"       ]] && DISK_ARGS+=(--n-workers       "${N_WORKERS}")
 if [[ -n "${CENTER}" ]]; then
   read -ra CENTER_ARR <<< "${CENTER}"
@@ -227,26 +221,16 @@ if [[ $RUN_SPECTRA -eq 1 ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# STEP 3: PLOTS - one histogram/profile frame per snapshot, stitched into movies.
+# STEP 3: PLOTS - scalars, Parker spacetime diagram, the histogram/j-rho/profile movies and the spectra movie.
 # -----------------------------------------------------------------------------
 if [[ $RUN_PLOT -eq 1 ]]; then
-    FIGDIR="${OUTPUT_DIR}/frames"
-
     echo ""
-    echo "-- Plotting histograms and profiles -------------------------"
-    _kplot kplot-volume-plot kplot.volume.plots \
-        --outdir "${OUTPUT_DIR}" \
-        --figdir "${FIGDIR}"
-
-    MOVIE_FPS="${MOV_FPS}"       # frames per second
-    MOVIE_STRIDE="${MOV_STR}"    # use every Nth frame (1 = all)
-
-    echo ""
-    echo "=== Making movies from ${FIGDIR} ==="
-    MOVIE_ARGS=(--figpath "${FIGDIR}")
-    [[ -n "${MOVIE_FPS}"        ]] && MOVIE_ARGS+=(--fps    "${MOVIE_FPS}")
-    [[ -n "${MOVIE_STRIDE}"     ]] && MOVIE_ARGS+=(--stride "${MOVIE_STRIDE}")
-    python3 -m kplot.utils.movie "${MOVIE_ARGS[@]}"
+    echo "-- Plotting disk diagnostics --------------------------------"
+    PLOT_ARGS=(--outdir "${OUTPUT_DIR}" --plot-only)
+    [[ -n "${MOV_FPS}" ]] && PLOT_ARGS+=(--fps    "${MOV_FPS}")
+    [[ -n "${MOV_STR}" ]] && PLOT_ARGS+=(--stride "${MOV_STR}")
+    _kplot kplot-volume-disk kplot.volume.disk "${PLOT_ARGS[@]}"
+    _kplot kplot-volume-spectra kplot.volume.spectra "${PLOT_ARGS[@]}"
     echo "-- Plotting done --------------------------------------------"
 fi
 

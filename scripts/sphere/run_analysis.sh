@@ -61,7 +61,7 @@ N_WORKERS="$(_cfg_get n_workers)"
 PER_ITERATION_OUT="$(_cfg_get per_iteration_out)"
 
 # Directory where all output txt/npy/pdf files will be written.
-OUTPUT_DIR="${SIMPATH}/$(printf '%gM_%gms' "${RADIUS:-300}" "${T_POST_MS:-25}")"
+OUTPUT_DIR="${SIMPATH}/$(printf 'sphere_%gms' "${T_POST_MS:-25}")"
 
 # -- auto-discover all output-*/sph directories (sorted) ----------------------
 SPH_PATTERN="output-*/sph"
@@ -135,7 +135,8 @@ for d in "${SPH_DIRS[@]}"; do SPH_ARGS+=(--sph-dir "$d"); done
 # analysis module applies its own default rather than receiving an empty string.
 COMMON_ARGS=()
 [[ -n "${JOBNAME}"   ]] && COMMON_ARGS+=(--jobname   "${JOBNAME}")
-[[ -n "${RADIUS}"    ]] && COMMON_ARGS+=(--radius    "${RADIUS}")
+IFS=', ' read -ra RADII <<< "${RADIUS}"
+for r in "${RADII[@]}"; do [[ -n "$r" ]] && COMMON_ARGS+=(--radius "$r"); done
 [[ -n "${N_WORKERS}" ]] && COMMON_ARGS+=(--n-workers "${N_WORKERS}")
 
 EJECTA_ARGS=()
@@ -150,7 +151,7 @@ MERGER_ARGS=()
 echo "============================================================"
 echo "  BNS SPH analysis"
 echo "  SPH dirs   : ${#SPH_DIRS[@]} segment(s)"
-echo "  Radius     : ${RADIUS} M_sun"
+echo "  Radii      : ${RADIUS} M_sun"
 echo "  Output     : ${OUTPUT_DIR}"
 echo "============================================================"
 

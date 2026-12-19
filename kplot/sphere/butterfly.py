@@ -14,6 +14,15 @@ Outputs (written to --output-dir):
                                     center sphere center xc, yc, zc [Msun] (Nt x 3)
   butterfly.png                    stacked butterfly diagrams, one panel per radius
 
+Reading the output:
+  import h5py
+  with h5py.File("butterfly.h5", "r") as f:
+    print(list(f))                       # ['r25', 'r50', ...]
+    g = f["r50"]
+    r = g.attrs["radius"]                # stored surface radius [Msun]
+    t, theta = g["time"][:], g["theta"][:]
+    bphi = g["bphi"][:]                  # (Nt, Ntheta)
+
 Command line:
     kplot-sphere-butterfly --sph-dir DIR [--sph-dir DIR ...] \
         --output-dir DIR --radius 50 [--plot] [--t-merger T]
@@ -206,11 +215,11 @@ def main(argv: list[str] | None = None) -> None:
   Returns:
   None.
   """
-  p = sphere_parser(__doc__, radius=list(DEFAULT_RADII), plot=True)
+  p = sphere_parser(__doc__, radii=list(DEFAULT_RADII), plot=True)
   args = p.parse_args(argv)
   require_sph(p, args)
   if not args.plot_only:
-    analyze(args.sph_dirs, args.output_dir, radii=args.radii,
+    analyze(args.sph_dirs, args.output_dir, radii=args.radii or list(DEFAULT_RADII),
             jobname=args.jobname, n_workers=args.n_workers)
   if args.plot or args.plot_only:
     plot(args.output_dir, t_merger=args.t_merger)

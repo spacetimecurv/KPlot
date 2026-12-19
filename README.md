@@ -62,7 +62,7 @@ kplot/              the installed Python package
                       ejecta.py, neutrinos.py, poynting.py,
                       butterfly.py, mad.py, penrose.py
   volume/           3D volume-domain (bin or sph volume) analysis
-                      cells.py, disk.py, spectra.py, slice3D.py, plots.py
+                      cells.py, disk.py, spectra.py, slice3D.py
   utils/            helpers shared by all of the above (see below)
 scripts/            ready-to-edit shell drivers, one folder per workflow
   common.sh         config.ini parser shared by the drivers
@@ -158,6 +158,10 @@ batchtools ```output-XXXX``` restart segments:
   energies per species (```rad_m1_E/F/N``` output)
 - ```kplot.sphere.poynting``` - sphere-integrated Poynting luminosity and its
   angular map vs time
+
+Ejecta, neutrino and Poynting results are each written to one HDF5 file
+(```ejecta.h5```, ```neutrinos.h5```, ```poynting.h5```) with one group ```r<radius>```
+per requested radius; the module docstrings show how to read them.
 - ```kplot.sphere.butterfly``` - density-weighted, azimuthally-averaged toroidal
   field vs theta and time (dynamo polarity reversals, cf. arXiv:2211.07158) and its
   figure ```fig_butterfly```; runs independently of the other steps on its own
@@ -263,11 +267,10 @@ so the analyses do not depend on the grid:
   angular momentum, MRI quality factor, ...) from the primitives, ADM metric, lapse and
   shift (```--source bin``` or ```--source sph```), an EOS table and a tracker/horizon file
   (or a manual center; for an sph volume its center by default). On an sph volume the
-  native grid spacing is unknown, so the quality factors and dz diagnostics are NaN
-- ```kplot.volume.plots``` - one histogram/profile frame per snapshot (```Ye```,
-  entropy, temperature histograms; ```Sigma```, ```rho```, ```Ye```, ```T```,
-  ```H/R```, ```Omega``` radial profiles), with fixed, log-scaled axes so
-  ```utils/movie.py``` can turn them into an evolution movie
+  native grid spacing is unknown, so the quality factors and dz diagnostics are NaN.
+  Its plot step (```--plot```/```--plot-only```) draws the scalars and the Parker
+  spacetime diagram and renders movies of the histograms, the j-rho histograms and the
+  profiles
 
 The driver lives in [```scripts/volume/```](scripts/volume/):
 ```bash
@@ -279,9 +282,14 @@ bash run_analysis.sh --plot         # re-plot without re-running the analysis
 ```
 Results are written to ```<simpath>/disk/```:
 ```
-scalars/disk_scalars_<snap>.json               disk mass, angular momentum, MRI Q_z, ...
-profiles/disk_profiles_<snap>.csv              radial profiles (Sigma, rho, Ye, T, H/R, Omega, ...)
-histograms/disk_histograms_<snap>.csv          Ye/entropy/temperature histograms
-frames/{histograms,profiles,scalars}/*.png     one frame per snapshot
-frames/all_movies/*.mp4                        stitched by utils/movie.py
+disk.h5                     one group per snapshot: scalars/, histograms/ (incl. jrho/),
+                            profiles/{cylindrical,parker}/
+disk_scalars.png            disk mass, Ye, T, R, B, Q_tot, 1/beta over time
+disk_parker_spacetime.png   Parker/Newcomb criteria and 1/beta over r and t
+disk_histograms.mp4         Ye/entropy/temperature/dz histograms
+disk_jrho.mp4               j-rho histograms
+disk_profiles.mp4           radial profiles (Sigma, rho, Ye, T, H/R, Omega) and the
+                            Parker/Newcomb unstable fractions
+spectra.h5                  one group per snapshot: k, P_v, P_B, P_KE (3D bin dumps only)
+spectra.mp4                 power spectra with Kolmogorov/Kazantsev reference slopes
 ```

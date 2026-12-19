@@ -49,18 +49,29 @@ Example parfile output block:
     ntheta     = 256
 
 Output files (written to --output-dir):
-    neutrino_timeseries.txt    one row per snapshot, read with np.genfromtxt(file, names=True):
-                                time [Msun], t_post_ms [ms],
-                                L_<sp>, L_total  energy luminosity [erg/s]
-                                Eav_<sp>         flux-weighted mean energy [MeV]
-    neutrino_theta.txt         theta [deg], dE_<sp>; time-integrated dE_nu/dtheta [erg/rad]
-    sphere_center_neutrino.txt time, xc, yc, zc [Msun]
-    neutrino.png               luminosity and mean energy
-    Lnu_E_total.txt            time, sum over all 4 species 
+    neutrinos.h5    attrs t_merger [Msun] (NaN if not set), and one group per requested
+                    radius, 'r<radius>', holding
+                      attrs      radius (stored surface), radius_requested [Msun]
+                      time       [Msun] (Nt)
+                      t_post_ms  [ms] (Nt)
+                      center     sphere center xc, yc, zc [Msun] (Nt x 3)
+                      L_<sp>, L_total  energy luminosity [erg/s] (Nt)
+                      Eav_<sp>         flux-weighted mean energy [MeV] (Nt)
+                      theta            [deg] (Ntheta)
+                      dEdtheta_<sp>    time-integrated dE_nu/dtheta [erg/rad] (Ntheta)
+    neutrino_r<radius>.png  luminosity and mean energy, one figure per radius
+
+Reading the output:
+    import h5py
+    with h5py.File("neutrinos.h5", "r") as f:
+        print(list(f))                       # ['r300', 'r400']
+        g = f["r300"]
+        t, L_tot, L_nue = g["time"][:], g["L_total"][:], g["L_nue"][:]
+        theta, dE_nue = g["theta"][:], g["dEdtheta_nue"][:]
 
 Command line:
     kplot-sphere-neutrinos --sph-dir DIR [--sph-dir DIR ...] --output-dir DIR \
-        --radius 300
+        --radius 300 [--radius 400 ...] [--t-merger T]
 """
 
 # =============================================================
@@ -71,8 +82,9 @@ import os
 from pathlib import Path
 
 # Third-party libraries.
+import h5py
 import numpy as np
-import matplotlib
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 from athplot.utils.units import conv_energy, conv_luminosity, cactus, cgs
 
@@ -81,8 +93,8 @@ from kplot.utils.cli import sphere_parser
 from kplot.utils.constants import LENGTH_CM, MSUN_TO_MS, N_CODE_PER_FM3
 from kplot.utils.grmhd import inverse
 from kplot.utils.plotting import COLORS, STYLE, savefig, time_axis
-from kplot.utils.style import _style, _CYAN
-from kplot.utils.surface import GEOMETRY, Surface, run, save_centers, stack
+from kplot.utils.style import _style, _BOLD, _CYAN, _DIM
+from kplot.utils.surface import GEOMETRY, Surface, nearest_radii, run, stack
 
 
 # =============================================================
@@ -94,7 +106,8 @@ NSPECIES = len(SPECIES)
 SP_LABEL = {'nue': r'$\nu_e$', 'nua': r'$\bar\nu_e$',
             'nux': r'$\nu_x$', 'anux': r'$\bar\nu_x$'}
 
-DEFAULT_RADIUS = 300.0
+DEFAULT_RADII = (300.0,)
+OUTPUT_FILE = 'neutrinos.h5'
 DEFAULT_JOBNAME = "bns"
 EPS_MIN_MEV     = 0.5 # minimum avg. energy to guard
 M1_FIELDS = tuple(f'{q}:{sp}' for sp in range(NSPECIES) for q in ('E', 'N', 'Fx', 'Fy', 'Fz'))
@@ -183,83 +196,102 @@ def _compute(s: Surface, ctx: None) -> dict:
 # =============================================================
 # Analyze.
 # =============================================================
-def analyze(sph_dirs: list[str], output_dir: str, radius: float = DEFAULT_RADIUS,
-            t_merger: float | None = None, jobname: str = DEFAULT_JOBNAME, 
-            n_workers: int | None = None) -> None:
+def analyze(sph_dirs: list[str], output_dir: str, radii: float | list = DEFAULT_RADII,
+            t_merger: float | None = None, jobname: str = DEFAULT_JOBNAME,
+            n_workers: int | None = None, rel_tol: float = 0.05) -> None:
   """
   Run the neutrino analysis over every snapshot found in sph_dirs.
 
   Parameters:
   sph_dirs (list[str]): AthenaK output-XXXX/sph directories.
   output_dir     (str): Directory the outputs are written to.
-  radius       (float): SPH extraction radius [M_sun]; needs the M1 moments, metric and gauge.
+  radii (float | list): SPH extraction radii [M_sun]; need the M1 moments, metric and gauge.
   t_merger     (float): Merger time [Msun].
   jobname        (str): AthenaK job name prefixing the VTK files.
   n_workers      (int): Worker processes for the snapshot loop (default: min(8, cpu_count())).
+  rel_tol      (float): Largest relative difference to the nearest stored surface.
 
   Returns:
   None.
   """
-  results = run(sph_dirs, jobname, radius, _compute, fields=M1_FIELDS, nearest=GEOMETRY,
-                n_workers=n_workers, hint=_M1_HINT)[float(radius)]
+  stored = nearest_radii(sph_dirs, jobname, radii, M1_FIELDS + GEOMETRY, rel_tol)
+  res = run(sph_dirs, jobname, list(stored.values()), _compute, fields=M1_FIELDS,
+            nearest=GEOMETRY, n_workers=n_workers, hint=_M1_HINT)
+
   os.makedirs(output_dir, exist_ok=True)
-  save_centers(Path(output_dir, 'sphere_center_neutrino.txt'), results)
+  with h5py.File(Path(output_dir, OUTPUT_FILE), 'w') as f:
+    f.attrs['t_merger'] = np.nan if t_merger is None else t_merger
+    for r_req, r in stored.items():
+      results = res[r]
+      if not results:
+        print(f"  {_style('$', _DIM)} r = {r:g}: no snapshots; skipping.")
+        continue
+      time     = stack(results, 'time')
+      L        = stack(results, 'Lnu_E')
+      Eav      = stack(results, 'Eav')
+      dEdtheta = conv_energy(cactus, cgs, 1.0) * np.trapezoid(
+        stack(results, 'dLdtheta'), time, axis=0)
 
-  time          = stack(results, 'time')
-  L             = stack(results, 'Lnu_E') # (Nt, Nsp) [erg/s]
-  Eav           = stack(results, 'Eav')   # (Nt, Nsp) [MeV]
-  dEdtheta      = conv_energy(cactus, cgs, 1.0) * np.trapezoid(
-    stack(results, 'dLdtheta'), time, axis=0) # (Nsp, Ntheta) [erg/rad]
+      g = f.create_group(f'r{r_req:g}')
+      g.attrs['radius'] = r
+      g.attrs['radius_requested'] = r_req
+      g['time']      = time
+      g['t_post_ms'] = (time - f.attrs['t_merger']) * MSUN_TO_MS
+      g['center']    = stack(results, 'center')
+      for s, sp in enumerate(SPECIES):
+        g[f'L_{sp}'] = L[:,s]
+      g['L_total'] = L.sum(axis=1)
+      for s, sp in enumerate(SPECIES):
+        g[f'Eav_{sp}'] = Eav[:,s]
+      g['theta'] = np.degrees(np.sort(results[0]['theta']))
+      for s, sp in enumerate(SPECIES):
+        g[f'dEdtheta_{sp}'] = dEdtheta[s]
 
-  # Time series.
-  table = {'time': time,
-           't_post_ms': (time - (np.nan if t_merger is None else t_merger)) * MSUN_TO_MS}
-  table.update({f'L_{sp}': L[:,s] for s, sp in enumerate(SPECIES)})
-  table['L_total'] = L.sum(axis=1)
-  table.update({f'Eav_{sp}': Eav[:,s] for s, sp in enumerate(SPECIES)})
-  np.savetxt(Path(output_dir, 'neutrino_timeseries.txt'),
-             np.column_stack(list(table.values())), header=' '.join(table), fmt='%.6e')
-    
-  # Angular distribution.
-  theta = np.degrees(np.sort(results[0]['theta']))
-  np.savetxt(Path(output_dir, 'neutrino_theta.txt'), np.column_stack((theta, *dEdtheta)),
-             header='theta ' + ' '.join(f'dE_{sp}' for sp in SPECIES), fmt='%.6e')
-  
-  print(f"    {'species':<8} {'max L [erg/s]':>14} {'last Eav [MeV]':>15}")
-  for s, sp in enumerate(SPECIES):
-    print(f"    {sp:<8} {L[:,s].max():14.3e} {Eav[-1,s]:15.2f}")
-  print(f"    {'total':<8} {table['L_total'].max():14.3e}")
+      print(f"  {_style('$', _DIM)} r = {r:g}: {_style(len(time), _BOLD)} snapshots")
+      print(f"    {'species':<8} {'max L [erg/s]':>14} {'last Eav [MeV]':>15}")
+      for s, sp in enumerate(SPECIES):
+        print(f"    {sp:<8} {L[:,s].max():14.3e} {Eav[-1,s]:15.2f}")
+      print(f"    {'total':<8} {L.sum(axis=1).max():14.3e}")
   print(f"    Wrote the neutrino analysis to {_style(output_dir, _CYAN)}...")
 
 
 # =============================================================
 # Plotting.
 # =============================================================
-def plot(output_dir: str, radius: float, t_merger: float | None = None) -> None:
+@mpl.rc_context(STYLE)
+def plot(output_dir: str, t_merger: float | None = None) -> None:
   """
-  Plot the neutrino luminosity and mean energy per species of analyze().
+  Plot the neutrino luminosity and mean energy per species of analyze(), one figure
+  per radius.
 
   Parameters:
   output_dir (str): Directory of analyze() outputs.
-  radius   (float): SPH extraction radius [Msun].
   t_merger (float): Merger time [Msun].
 
   Returns:
   None.
   """
+  path = Path(output_dir, OUTPUT_FILE)
+  if not path.is_file():
+    print(f"  {_style('$', _DIM)} No neutrino output found; skipping.")
+    return
   t_ms, t_label = time_axis(t_merger)
-  d = np.genfromtxt(Path(output_dir, 'neutrino_timeseries.txt'), names=True)
-  t = t_ms(d['time'])
-  fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8,7), sharex=True)
-  ax1.plot(t, d['L_total'], color='k', label='total')
-  for sp, color in zip(SPECIES, COLORS):
-    ax1.plot(t, d[f'L_{sp}'], color=color, label=SP_LABEL[sp])
-    ax2.plot(t, np.where(d[f'Eav_{sp}'] > 0, d[f'Eav_{sp}'], np.nan), color=color)
-  ax1.set(yscale='log', ylabel=r'$L_\nu$ [erg s$^{-1}$]', title=rf'$R = {radius:g}\,M_\odot$')
-  ax1.set_ylim(1e-3 * d['L_total'].max(), 3.0 * d['L_total'].max())
-  ax1.legend(frameon=False, ncol=5, loc='lower right')
-  ax2.set(xlabel=t_label, ylabel=r'$\langle \varepsilon_\nu\rangle$ [MeV]', xlim=(t[0], t[-1]))
-  savefig(fig, Path(output_dir, 'neutrino.png'))
+  with h5py.File(path, 'r') as f:
+    for g in sorted(f.values(), key=lambda g: g.attrs['radius']):
+      r = float(g.attrs['radius_requested'])
+      t = t_ms(g['time'][:])
+      L_tot = g['L_total'][:]
+      fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8,7), sharex=True)
+      ax1.plot(t, L_tot, color='k', label='total')
+      for sp, color in zip(SPECIES, COLORS):
+        ax1.plot(t, g[f'L_{sp}'][:], color=color, label=SP_LABEL[sp])
+        Eav = g[f'Eav_{sp}'][:]
+        ax2.plot(t, np.where(Eav > 0, Eav, np.nan), color=color)
+      ax1.set(yscale='log', ylabel=r'$L_\nu$ [erg s$^{-1}$]', title=rf'$R = {r:g}\,M_\odot$')
+      ax1.set_ylim(1e-3 * L_tot.max(), 3.0 * L_tot.max())
+      ax1.legend(frameon=False, ncol=5, loc='lower right')
+      ax2.set(xlabel=t_label, ylabel=r'$\langle \varepsilon_\nu\rangle$ [MeV]', xlim=(t[0], t[-1]))
+      savefig(fig, Path(output_dir, f'neutrino_r{r:g}.png'))
 
 
 # =============================================================
@@ -275,12 +307,13 @@ def main(argv: list[str] | None = None) -> None:
   Returns:
   None.
   """
-  p = sphere_parser(__doc__, radius=DEFAULT_RADIUS)
+  p = sphere_parser(__doc__, radii=list(DEFAULT_RADII))
   p.add_argument("--t-merger", type=float, default=None, help="Merger time [Msun].")
   args = p.parse_args(argv)
-  analyze(args.sph_dirs, args.output_dir, radius=args.radius,
+  radii = args.radii or list(DEFAULT_RADII)
+  analyze(args.sph_dirs, args.output_dir, radii=radii,
           t_merger=args.t_merger, jobname=args.jobname, n_workers=args.n_workers)
-  plot(args.output_dir, args.radius, args.t_merger)
+  plot(args.output_dir, args.t_merger)
 
 
 if __name__ == '__main__':

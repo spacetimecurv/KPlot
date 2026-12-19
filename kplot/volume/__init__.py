@@ -1,9 +1,9 @@
 """Analysis of AthenaK 3D volume-domain output.
 
 Usage:
-  from kplot.volume import disk, plots
-  disk.analyze(args)
-  plots.plot_all(outdir, figdir)
+  from kplot.volume import disk
+  disk.analyze(simpath, outdir, eos_table)
+  disk.plot(outdir)
 
 An automated script lives in ``scripts/volume/run_analysis.sh``.
 """
@@ -11,7 +11,7 @@ An automated script lives in ``scripts/volume/run_analysis.sh``.
 import importlib
 from types import ModuleType
 
-__all__ = ["cells", "disk", "plots", "spectra", "slice3D"]
+__all__ = ["cells", "disk", "spectra", "slice3D"]
 
 
 def __getattr__(name: str) -> ModuleType:

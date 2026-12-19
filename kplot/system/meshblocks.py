@@ -497,3 +497,148 @@ class RefineBox:
     True if the block is refined.
     """
     return bool(np.all(hi > self.lo) and np.all(lo < self.hi))
+
+
+# =============================================================
+# Grid prediction.
+# =============================================================
+def _merger_time(trackers: dict, sep: float) -> float | None:
+  """
+  First time the trackers 0 and 1 come closer than 'sep', as AthenaK's disk_auto does.
+
+  Parameters:
+  trackers (dict): {object: tracker data with time, x, y, z}.
+  sep (float): Merger separation.
+
+  Returns:
+  The merger time, or None if the trackers never come that close.
+  """
+  if 0 not in trackers or 1 not in trackers:
+    return None
+  a, b = trackers[0], trackers[1]
+  d2 = sum((a[c] - np.interp(a["time"], b["time"], b[c]))**2 for c in "xyz")
+  hit = np.flatnonzero(d2 < sep**2)
+  return float(a["time"][hit[0]]) if hit.size else None
+
+
+def amr_regions(pars: dict, trackers: dict | None, time: float) -> tuple[list, int] | None:
+  """
+  Refinement regions of the mesh at 'time', from the parfile and the tracker positions.
+
+  Parameters:
+  pars (dict): {block: {key: value}} of the parfile.
+  trackers (dict): {object: tracker data with time, x, y, z}, or None.
+  time (float): Simulation time.
+
+  Returns:
+  (regions, maximum level), or None if the refinement cannot be predicted.
+  """
+  def get(block, key, default=None, typ=float):
+    try:
+      return typ(pars[block][key])
+    except (KeyError, ValueError):
+      return default
+
+  refinement = get("mesh_refinement", "refinement", "none", str)
+  maxlev = get("mesh_refinement", "num_levels", 1, int) - 1
+  boxes = [RefineBox([get(b, f"x{d}min") for d in (1, 2, 3)],
+                     [get(b, f"x{d}max") for d in (1, 2, 3)], get(b, "level", 0, int))
+           for b in pars if b.startswith("refined_region")]
+  if refinement == "none":
+    return [], 0
+  if refinement == "static":
+    return boxes, max([r.level for r in boxes], default=0)
+  if refinement != "adaptive":
+    return None
+  if any(get(b, "method", "", str) != "user" for b in pars if b.startswith("amr_criterion")):
+    return None
+  if get("z4c_amr", "method", "", str) != "tracker":
+    return None
+
+  trackers = trackers or {}
+  regions = []
+  for ico in range(get("z4c", "nco", 0, int)):
+    if ico not in trackers:
+      return None
+    d = trackers[ico]
+    i = np.argmin(np.abs(d["time"] - time))
+    lev = get("z4c", f"co_{ico}_reflevel", -1, int)
+    regions.append(RefineTracker((d["x"][i], d["y"][i], d["z"][i]),
+                                 get("z4c", f"co_{ico}_radius", 0.0), maxlev if lev < 0 else lev))
+  for nr in range(16):
+    if f"radius_{nr}_rad" not in pars["z4c_amr"]:
+      break
+    regions.append(OriginRadius(get("z4c_amr", f"radius_{nr}_rad"),
+                                get("z4c_amr", f"radius_{nr}_reflevel", -1, int)))
+
+  disk_level = get("z4c_amr", "disk_reflevel", -1, int)
+  if disk_level >= 0:
+    active = True
+    if get("z4c_amr", "disk_auto", "false", str).lower() == "true":
+      t_merger = get("z4c_amr", "disk_merger_time", -1.0)
+      if t_merger < 0.0:
+        t_merger = _merger_time(trackers, get("z4c_amr", "disk_merger_sep", 1.0))
+      active = t_merger is not None and time >= t_merger + get("z4c_amr", "disk_delay", 0.0)
+    if active:
+      it = get("z4c_amr", "disk_tracker", 0, int)
+      if it >= 0 and it not in trackers:
+        return None
+      if it >= 0:
+        d = trackers[it]
+        i = np.argmin(np.abs(d["time"] - time))
+        c = (d["x"][i], d["y"][i], d["z"][i])
+      else:
+        c = (0.0, 0.0, 0.0)
+      regions.append(RefineDisk(c, get("z4c_amr", "disk_rmax"), get("z4c_amr", "disk_zmax"),
+                                disk_level))
+  return regions, maxlev
+
+
+def predict_cell_size(pars: dict, trackers: dict | None, time: float, x: np.ndarray,
+                      y: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, float] | None:
+  """
+  Cell size of the AMR mesh at the points (x, y, z), from the mesh rebuilt with amr_regions.
+
+  Parameters:
+  pars (dict): {block: {key: value}} of the parfile.
+  trackers (dict): {object: tracker data with time, x, y, z}, or None.
+  time (float): Simulation time.
+  x, y, z (np.ndarray): Points.
+
+  Returns:
+  (cell size at each point, NaN outside the mesh; finest cell size on the mesh),
+  or None if the mesh cannot be predicted.
+  """
+  try:
+    lo = [float(pars["mesh"][f"x{d}min"]) for d in (1, 2, 3)]
+    hi = [float(pars["mesh"][f"x{d}max"]) for d in (1, 2, 3)]
+    nx = [int(pars["mesh"][f"nx{d}"]) for d in (1, 2, 3)]
+    nb = [int(pars["meshblock"][f"nx{d}"]) for d in (1, 2, 3)]
+  except (KeyError, ValueError):
+    return None
+  if len(set(lo)) > 1 or len(set(hi)) > 1 or len(set(nx)) > 1 or len(set(nb)) > 1 \
+     or nx[0] % nb[0]:
+    return None
+  setup = amr_regions(pars, trackers, time)
+  if setup is None:
+    return None
+  regions, maxlev = setup
+
+  xmin, xmax, nroot = lo[0], hi[0], nx[0] // nb[0]
+  leaves = MeshBlock.build_octree(regions, xmin, xmax, nroot, maxlev)
+  by_level = {}
+  for L, i, j, k in leaves:
+    n = nroot * 2**L
+    by_level.setdefault(L, []).append((i * n + j) * n + k)
+
+  p = np.stack([np.asarray(x, float), np.asarray(y, float), np.asarray(z, float)], axis=-1)
+  dx = np.full(p.shape[0], np.nan, dtype=np.float32)
+  todo = np.flatnonzero(np.all((p >= xmin) & (p < xmax), axis=1))
+  for L in sorted(by_level, reverse=True):
+    n = nroot * 2**L
+    w = (xmax - xmin) / n
+    idx = np.clip(((p[todo] - xmin) // w).astype(np.int64), 0, n - 1)
+    hit = np.isin((idx[:, 0] * n + idx[:, 1]) * n + idx[:, 2], by_level[L])
+    dx[todo[hit]] = w / nb[0]
+    todo = todo[~hit]
+  return dx, (xmax - xmin) / nroot / 2**max(by_level) / nb[0]

@@ -6,7 +6,7 @@
 # =============================================================
 # Built-in libraries.
 from multiprocessing import Pool, cpu_count
-from typing import Callable
+from typing import Callable, Iterator
 
 
 # =============================================================
@@ -50,3 +50,33 @@ def pool_map(func: Callable, tasks: list, n_workers: int = None, initializer: Ca
   if initializer is not None:
     initializer(*initargs)
   return [func(t) for t in (tqdm(tasks, desc='Progress') if progress else tasks)]
+
+
+def pool_imap(func: Callable, tasks: list, n_workers: int = None, initializer: Callable = None,
+              initargs: tuple = (), progress: bool = False) -> Iterator:
+  """
+  Like pool_map, but yields each result as soon as its task is done (in completion order).
+
+  Parameters:
+  func        (Callable): the per-worker analysis function.
+  tasks           (list): list of the tasks.
+  n_workers        (int): number of parallel workers.
+  initializer (Callable): the worker initializer function, if existing.
+  initargs       (tuple): initializer function arguments.
+  progress        (bool): whether to display a progress-bar.
+
+  Returns:
+  iterator over the results of the workers.
+  """
+  n_workers = n_workers or default_workers()
+  if progress:
+    from tqdm import tqdm
+  if n_workers > 1:
+    with Pool(n_workers, initializer=initializer, initargs=initargs) as pool:
+      it = pool.imap_unordered(func, tasks, chunksize=1)
+      yield from (tqdm(it, total=len(tasks), desc='Progress') if progress else it)
+    return
+  if initializer is not None:
+    initializer(*initargs)
+  for t in (tqdm(tasks, desc='Progress') if progress else tasks):
+    yield func(t)

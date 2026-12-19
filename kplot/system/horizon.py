@@ -259,6 +259,21 @@ class HorizonFinder:
     """
     return self.shape_radius(self.shape_coeffs(time), theta, phi)
 
+  
+  def mass_history(self) -> tuple[np.ndarray, np.ndarray] | None:
+    """
+    Black hole mass over time, valid rows only, sorted and unique in time.
+
+    Returns:
+    (time, mass) [Msun], or None without horizon data.
+    """
+    if self.horizon_data is None:
+      return None
+    t, m = self.horizon_data['time'], self.horizon_data['mass']
+    keep = np.isfinite(m) & (m > 0)
+    t, first = np.unique(t[keep], return_index=True)
+    return t, m[keep][first]
+
 
   @mpl.rc_context(STYLE)
   def plot_horizon(self, output_path: Path,

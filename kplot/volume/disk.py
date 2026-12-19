@@ -5,28 +5,47 @@ The analysis needs the fields in FIELDS (primitives, cell-centered field, ADM me
 lapse and shift). They are found by name in any output block (see kplot.utils.catalog),
 either in 3D bin dumps (--source bin, e.g. mhd_w_bcc, adm and z4c_gauge) or in an sph
 volume around the black hole (--source sph, e.g. r_spacing = log, center_tracker = 0).
-On an sph volume the native grid spacing is unknown, so the MRI quality factors and the
-dz diagnostics are NaN.
+On an sph volume the grid spacing is taken from the AMR mesh rebuilt from the parfile next
+to the dumps and the tracker positions (kplot.system.meshblocks.predict_cell_size). If the
+refinement cannot be rebuilt (e.g. a data-dependent criterion) or no parfile or tracker is
+found, the MRI quality factors and the dz diagnostics are NaN. The attribute 'grid' of a
+snapshot says where its spacing comes from: 'native', 'rebuilt' or 'none'.
 
 Using the .h5 version of the evolution table used for the simulations,
 a bunch of diagnostics involving the post-merger disk are calculated and
 stored per snapshot.
 
 Outputs (written to --outdir):
-  scalars/disk_scalars_<snapshot>.json: holding scalars such as the disk mass,
-                                        angular momentum etc.
-  histograms/disk_histograms_<snapshot>.csv: histograms of M_disk vs. Ye, etc.
-  profiles/disk_profiles_<profiles>.csv: radial profiles of important quantities, i.e.
-                                         temperature etc., including Q_*, fB_*_M,
-                                         betainv_M/p50, dz_p50_m, H_over_dz, P_orb_ms
-  slices/disk_slices_<snapshot>.npz: xy/xz planes through the BH (Q = Q_z, Qtot,
-                                     betainv, rho; on xz also
-                                     the Parker fields P, N_u, T, Gbg, Bx, Bz, vx, vz)
-  parker/disk_parker_<snapshot>.csv: spherical-radius profiles of the Parker (P) and
-                                     undular Newcomb (N_u) criteria over all polar angles
-                                     (see documentation/parker/parker.md)
-  parker/disk_vprof_<snapshot>.npz: vertical profiles of T, rho, Gamma_bg and Gamma_1 in
-                                    annuli at fixed cylindrical radius
+  disk.h5: one group per snapshot, '<snapshot>', with
+             attrs       time_code, time_ms, center, r_ah, r_exclude, m_total_above_floor,
+                         m_inside_r_exclude, m_inside_remnant, grid, complete
+             scalars/    the disk scalars below, rho_cut_sensitivity and enclosed_disk_mass
+             histograms/ Ye, entropy_kB, T_MeV, dz_m (edges, mass) and jrho (the j-rho
+                         histograms with their bin edges)
+             profiles/   cylindrical: radial profiles of important quantities, i.e.
+                         temperature etc., including Q_*, fB_*_M, betainv_M/p50, dz_p50_m,
+                         H_over_dz, P_orb_ms
+                         parker: spherical-radius profiles of the Parker (P) and undular
+                         Newcomb (N_u) criteria over all polar angles
+                         (see documentation/parker/parker.md)
+           and the run settings and units as file attributes.
+  disk_scalars.png, disk_parker_spacetime.png, disk_histograms.mp4, disk_jrho.mp4,
+  disk_profiles.mp4 (plot step).
+
+Reading the output:
+  import h5py
+  import numpy as np
+  with h5py.File("disk.h5", "r") as f:
+    snaps = sorted(f, key=lambda s: f[s].attrs["time_code"])
+    t_ms  = np.array([f[s].attrs["time_ms"] for s in snaps])
+    M     = np.array([f[s]["scalars/M_MSUN_CGS"][()] for s in snaps])
+    g = f[snaps[-1]]
+    Ye_pct = g["scalars/Ye_pct"][:]                       # 5/25/50/75/95 percentiles
+    edges, mass = g["histograms/Ye/edges"][:], g["histograms/Ye/mass"][:]
+    jrho = g["histograms/jrho"]                          # top_ext, ..., rho_edges, j_edges
+    R, Sigma = g["profiles/cylindrical/R_mid"][:], g["profiles/cylindrical/Sigma_g_cm2"][:]
+    r, f_P = g["profiles/parker/r_mid"][:], g["profiles/parker/P_f_unstable"][:]
+  Or, all snapshots sorted by time as dicts: kplot.volume.disk._load(outdir).
 
 The written scalars are:
   j_mean - mass-weighted mean specific angular momentum (J/M)
@@ -76,15 +95,23 @@ The written scalars are:
 # =============================================================
 # Built-in libraries.
 import argparse
-import json
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 # Third-party libraries.
+import h5py
 import numpy as np
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap, LogNorm, Normalize
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 # AthenaK utility.
 from kplot.system.horizon import HorizonFinder
+from kplot.system.meshblocks import predict_cell_size
 from kplot.system.tracker import Tracker
 from kplot.utils.bin3d import tracker_center
 from kplot.utils.catalog import GAUGE, HYDRO, MAGNETIC, METRIC, dump_dirs, find, scan
@@ -92,7 +119,9 @@ from kplot.utils.constants import RHO_UNIT, B_UNIT, MEV, CLIGHT_CGS, MSUN_CGS, L
                                   KM, JSPEC_UNIT, T_UNIT, P_UNIT, J_UNIT
 from kplot.utils.eos import EOSTable
 from kplot.utils.memory import peak_rss_gb, reset_peak_rss
-from kplot.utils.parallel import default_workers, pool_map
+from kplot.utils.movie import make_movies
+from kplot.utils.parallel import default_workers, pool_imap
+from kplot.utils.plotting import COLORS, STYLE, savefig, time_axis
 from kplot.volume.cells import read_cells
 from kplot.utils.style import _style, _DIM, _BOLD, _CYAN
 
@@ -105,42 +134,43 @@ FIELDS = HYDRO + MAGNETIC + METRIC + GAUGE
 # Per-worker state.
 _W_EOS     = None
 _W_TRACKER = None
+_W_TRACKERS = None
 _W_HORIZON = None
 
 
-def _init_disk_worker(eos: EOSTable, tracker: dict | None, horizon: dict | None) -> None:
+def _init_disk_worker(eos: EOSTable, trackers: dict | None, horizon: dict | None) -> None:
   """
   Pool initializer: store the EOS and the tracker/horizon data.
 
   Parameters:
   eos (EOSTable): EOS table.
-  tracker (dict): Tracker data of one object, or None.
+  trackers (dict): {object: tracker data}, or None; object 0 sets the center.
   horizon (dict): Horizon data from HorizonFinder, or None.
 
   Returns:
   None.
   """
-  global _W_EOS, _W_TRACKER, _W_HORIZON
-  _W_EOS     = eos
-  _W_TRACKER = tracker
-  _W_HORIZON = horizon
+  global _W_EOS, _W_TRACKER, _W_TRACKERS, _W_HORIZON
+  _W_EOS      = eos
+  _W_TRACKERS = trackers or None
+  _W_TRACKER  = (trackers or {}).get(0)
+  _W_HORIZON  = horizon
 
 
-def _process_snapshot_disk(args: tuple) -> None:
+def _process_snapshot_disk(args: tuple) -> dict:
   """
-  Per-snapshot worker for the disk analysis; writes all outputs of the snapshot.
+  Per-snapshot worker for the disk analysis.
 
   Parameters:
-  args (tuple): The six 3D files of the snapshot followed by the analysis
-                settings, as built in analyze.
+  args (tuple): The snapshot followed by the analysis settings, as built in analyze.
 
   Returns:
-  None.
+  All outputs of the snapshot, written to disk.h5 by analyze.
   """
   # Unpack.
   (snap, rho_cut, rho_keep, rho_remnant, bound_criterion, r_exclude, center,
-  r_disk_max, nbins, rmax, slice_extent, slice_npts,
-  parker_dir, parker_eps, parker_rmax, parker_smooth, vprof_R, outdir, print_memory) = args
+  r_disk_max, nbins, rmax, parker_dir, parker_eps, parker_rmax, parker_smooth,
+  print_memory) = args
 
   snapshot = snap.tag
   if print_memory: reset_peak_rss()
@@ -153,6 +183,12 @@ def _process_snapshot_disk(args: tuple) -> None:
   time, grid, origin = cells.time, cells.grid, cells.origin
   x, y, z, dV, dz, h_cell = cells.x, cells.y, cells.z, cells.dV, cells.dz, cells.h
   dz_min, ncells_total = cells.dz_min, cells.ncells_total
+  grid_kind = "native" if np.isfinite(dz_min) else "none"
+  if grid_kind == "none":
+    rebuilt = predict_cell_size(cells.pars, _W_TRACKERS, time, x, y, z)
+    if rebuilt is not None:
+      dz, dz_min = rebuilt
+      grid_kind = "rebuilt"
   d = cells.data
   del cells
 
@@ -220,7 +256,6 @@ def _process_snapshot_disk(args: tuple) -> None:
   # Coordinate 3-velocity dx^i/dt = alpha utilde^i / W - beta^i
   vcx = (alpha * velx / W - betax).astype(np.float32)
   vcy = (alpha * vely / W - betay).astype(np.float32)
-  vcz = (alpha * velz / W - betaz).astype(np.float32)
 
 
   # =============================================================
@@ -277,9 +312,11 @@ def _process_snapshot_disk(args: tuple) -> None:
   tab      = _W_EOS
   rho_cgs  = rho * RHO_UNIT
   mb_g     = tab.mb * MEV / CLIGHT_CGS**2
-  nb       = rho_cgs / mb_g * 1.0e-39
+  nb       = rho_cgs * (1.0e-39 / mb_g)
   log_nb   = np.clip(np.log(nb), tab.nb_min, tab.nb_max)
   ye_clip  = np.clip(ye, tab.ye_min, tab.ye_max)
+  bad_temp = ~(temp > 0.0)
+  temp     = np.where(bad_temp, np.float32(np.exp(tab.t_min)), temp)
   log_temp = np.clip(np.log(temp), tab.t_min, tab.t_max)
 
   # Call the interpolator.
@@ -287,6 +324,10 @@ def _process_snapshot_disk(args: tuple) -> None:
 
   # Compute the enthalpy and store the entropy.
   h = 1.0 + eosvals["Q7"] + eosvals["Q1"] / tab.mb
+  bad_press = ~(press > 0.0)
+  press = np.where(bad_press, eosvals["Q1"] * nb * MEV_PER_FM3_TO_CGS / P_UNIT, press).astype(np.float32)
+  n_fixed = {"n_fixed_temperature": int(bad_temp.sum()), "n_fixed_press": int(bad_press.sum())}
+  del bad_temp, bad_press
   entropy = eosvals["Q2"].astype(np.float32)
 
   # Unbound material (geodesic: -u_t > 1; Bernoulli: -h u_t > h_min).
@@ -339,7 +380,7 @@ def _process_snapshot_disk(args: tuple) -> None:
     B_ZZ   = (Bz_d * Bz).astype(np.float32)
     B_RP   = (BR_u * BP_d).astype(np.float32)
     b_phih = (b_phi * Rinv).astype(np.float32)
-  del Rinv, BR_u, BP_d, Bx_d, By_d, Bz_d, By # Free up memory.
+  del Rinv, BR_u, BP_d, Bx_d, By_d, Bz_d, Bx, By, Bz # Free up memory.
 
   # Full MHD angular momentum: T^t_phi = (rho h + b^2) u^t u_phi - b^t b_phi,
   # with alpha u^t = W and alpha b^t = BWv.
@@ -351,7 +392,7 @@ def _process_snapshot_disk(args: tuple) -> None:
   with np.errstate(divide="ignore", invalid="ignore"):
     omega = ((xg * vcy - yg * vcx) / Rsafe**2).astype(np.float32)
     v_rad = ((xg * vcx + yg * vcy) / Rsafe).astype(np.float32)
-  del vcy, u_phi, Rsafe # Free up memory.
+  del vcx, vcy, u_phi, Rsafe # Free up memory.
 
 
   # =============================================================
@@ -484,7 +525,6 @@ def _process_snapshot_disk(args: tuple) -> None:
     newcomb  = ((A_strat - G_buoy) / A_plus_G).astype(np.float32)
     newcomb_ok = buoy_ok & np.isfinite(newcomb) & (A_plus_G * h_cell > parker_eps)
   parker[~parker_ok]   = np.nan
-  gbg[~parker_ok]      = np.nan
   newcomb[~newcomb_ok] = np.nan
   del dlnp, dlnrho, dptot, A_strat, G_buoy, A_plus_G # Free up memory.
 
@@ -516,31 +556,8 @@ def _process_snapshot_disk(args: tuple) -> None:
     parker_prof[f"{name}_mean"] = binned_wmean(i_m, crit[m], dVp[m], nbins)
     parker_prof[f"{name}_p50"]  = binned_wquantile(i_m, crit[m], dVp[m], nbins, 0.5)
 
-  # Vertical profiles in annuli R (1 +- VPROF_DR), binned in |z|/R.
-  z_edges = np.linspace(0.0, VPROF_ZMAX, nbins + 1)
-  vprof   = {k: np.full((len(vprof_R), nbins), np.nan)
-             for k in ("T_MeV", "rho_g_cm3", "Gbg", "Gamma1")}
-  for i, R0 in enumerate(vprof_R):
-    a     = buoy_ok & (np.abs(Rcyl - R0) < VPROF_DR * R0)
-    z_idx = np.digitize(np.abs(zg[a]) / R0, z_edges) - 1
-    ok    = (z_idx >= 0) & (z_idx < nbins)
-    z_idx, w_a = z_idx[ok], dVp[a][ok]
-    for k, q in (("T_MeV", temp), ("rho_g_cm3", rho * RHO_UNIT), ("Gamma1", gamma1)):
-      vprof[k][i] = binned_wquantile(z_idx, q[a][ok], w_a, nbins, 0.5)
-    g = np.isfinite(gbg[a][ok])
-    vprof["Gbg"][i] = binned_wquantile(z_idx[g], gbg[a][ok][g], w_a[g], nbins, 0.5)
-  np.savez(Path(outdir, "parker", f"disk_vprof_{snapshot}.npz"),
-           R=np.asarray(vprof_R, dtype=float), zR=0.5 * (z_edges[:-1] + z_edges[1:]), **vprof)
-  # The loop variables still reference the last arrays they iterated over
-  # (newcomb, gamma1); drop them too, or the del below frees nothing.
-  crit = ok = q = None
-  del p_idx, p_in, dVp, i_in, m, i_m, buoy_ok, gamma1, vprof # Free up memory.
-
-  keys = list(parker_prof.keys())
-  with open(Path(outdir, "parker", f"disk_parker_{snapshot}.csv"), "w") as fp:
-    fp.write(",".join(keys) + "\n")
-    for b in range(nbins):
-      fp.write(",".join(f"{np.asarray(parker_prof[k])[b]:.8e}" for k in keys) + "\n")
+  crit = ok = None
+  del p_idx, p_in, dVp, i_in, m, i_m, buoy_ok, gamma1, gbg # Free up memory.
 
 
   # =============================================================
@@ -568,40 +585,7 @@ def _process_snapshot_disk(args: tuple) -> None:
     dOmega_dR = ((xg * dOdx + yg * dOdy) / np.maximum(Rcyl, 1e-30)).astype(np.float32)
     mri = Q_ok & (dOmega_dR < 0.0)
   del dOdx, dOdy, dOmega_dR, xg, yg
-  Q_loc    = np.where(mri, Q_z, np.nan).astype(np.float32)
-  Qtot_loc = np.where(mri, Q_tot, np.nan).astype(np.float32)
-
-  u = np.linspace(-slice_extent, slice_extent, slice_npts)
-  def plane(axes: tuple[int, int, int], fixed: float, fields: dict,
-            suffix: str) -> dict[str, np.ndarray]:
-    """
-    Nearest-cell samples of fields on a plane through the center.
-
-    Parameters:
-    axes (tuple): (horizontal, vertical, normal) axis indices.
-    fixed (float): Coordinate of the plane along the normal axis.
-    fields (dict): {name: values on the kept cells}.
-    suffix (str): Plane name appended to the keys.
-
-    Returns:
-    {<name>_<suffix>: slice}.
-    """
-    pos = grid.plane(axes, fixed, center[axes[0]] + u, center[axes[1]] + u)
-    ok  = pos >= 0
-    pos = np.maximum(pos, 0)
-    ok &= outside_bh[pos]
-    return {f"{k}_{suffix}": np.where(ok, v[pos], np.nan).astype(np.float32)
-            for k, v in fields.items()}
-
-  rho_cells = rho * RHO_UNIT
-  base      = {"Q": Q_loc, "Qtot": Qtot_loc, "betainv": betainv, "rho": rho_cells}
-  parker_fd = {"P": parker, "N": newcomb, "T": temp, "Gbg": gbg,
-               "Bx": Bx, "Bz": Bz, "vx": vcx, "vz": vcz}
-  slices = plane((0, 1, 2), center[2], base, "xy")
-  slices.update(plane((0, 2, 1), center[1], {**base, **parker_fd}, "xz"))
-  np.savez(Path(outdir, "slices", f"disk_slices_{snapshot}.npz"), u=u, **slices)
-  del Q_loc, Qtot_loc, rho_cells, base, parker_fd, slices, parker, parker_ok, gbg, newcomb, \
-      newcomb_ok, Bx, Bz, vcx, vcz # Free up memory.
+  del parker, parker_ok, newcomb, newcomb_ok # Free up memory.
 
   wq     = dM[mri]
   Q_scal = {}
@@ -960,61 +944,25 @@ def _process_snapshot_disk(args: tuple) -> None:
   # =============================================================
   # Outputs.
   # =============================================================
-  scalars = {
-    "time_code": time, "time_ms": time * T_UNIT * 1e3,
-    "center": center.tolist(), "r_ah": r_ah, "r_exclude": r_exclude,
-    "rho_cut_g_cm3": rho_cut, "rho_remnant_g_cm3": rho_remnant,
-    "bound_criterion": bound_criterion, "disk": res_disk,
-    "m_total_above_floor": m_total_kept, "m_inside_r_exclude": m_inside_bh,
-    "m_inside_remnant": m_remnant, "r_disk_max": r_disk_max,
-    "parker": {"dir": parker_dir, "eps": parker_eps, "rmax": parker_rmax,
-               "smooth": parker_smooth},
-    "rho_cut_sensitivity": [{"rho_cut_g_cm3": c, "M_disk_MSUN_CGS": mv, "cells": n,
-                              "M_ejecta_MSUN_CGS": me} for c, mv, n, me in sens],
-    "enclosed_disk_mass": [{"R": r, "M_MSUN_CGS": mv} for r, mv in encl],
-    "units": {"L_cm": L_UNIT, "T_s": T_UNIT, "rho_g_cm3": RHO_UNIT,
-              "P_erg_cm3": P_UNIT, "B_G": B_UNIT, "J_cgs": J_UNIT},
-  }
-
-  keys = list(prof.keys())
-  with open(Path(outdir, "profiles", f"disk_profiles_{snapshot}.csv"), "w") as fp:
-    fp.write(",".join(keys) + "\n")
-    for b in range(nbins):
-      fp.write(",".join(f"{np.asarray(prof[k])[b]:.8e}" for k in keys) + "\n")
-
-  with open(Path(outdir, "histograms", f"disk_histograms_{snapshot}.csv"), "w") as fp:
-    fp.write("quantity,bin_lo,bin_hi,disk_mass_MSUN_CGS\n")
-    for name, (ee, hh) in hists.items():
-      for b in range(len(hh)):
-        fp.write(f"{name},{ee[b]:.8e},{ee[b + 1]:.8e},{hh[b]:.8e}\n")
-
-  np.savez(Path(outdir, "jrho", f"disk_jrho_{snapshot}.npz"), **jrho_hists)
-
-  # The scalars go last and are renamed into place only once complete: their
-  # presence marks the snapshot as done (see analyze()).
-  path = scalars_path(outdir, snapshot)
-  tmp = path.with_name(path.name + ".tmp")
-  with open(tmp, "w") as fp:
-    json.dump(scalars, fp, indent=2)
-  os.replace(tmp, path)
-
   if print_memory:
     print(f"{_style('$', _DIM)} [pid {os.getpid()}] {_style(snapshot, _BOLD)}: {len(rho)}/{ncells_total} cells kept, "
           f"peak RSS {peak_rss_gb():.2f} GB", flush=True)
 
-
-def scalars_path(outdir: str, snapshot: str) -> Path:
-  """
-  Scalars file of a snapshot; it is written last, so it marks a finished snapshot.
-
-  Parameters:
-  outdir (str): Output directory.
-  snapshot (str): Snapshot number, e.g. '00010'.
-
-  Returns:
-  <outdir>/scalars/disk_scalars_<snapshot>.json.
-  """
-  return Path(outdir, "scalars", f"disk_scalars_{snapshot}.json")
+  return {
+    "snapshot": snapshot,
+    "attrs": {"time_code": time, "time_ms": time * T_UNIT * 1e3,
+              "center": np.asarray(center, dtype=float), "r_ah": r_ah,
+              "r_exclude": r_exclude, "m_total_above_floor": m_total_kept,
+              "m_inside_r_exclude": m_inside_bh, "m_inside_remnant": m_remnant,
+              "grid": grid_kind, **n_fixed},
+    "scalars": res_disk,
+    "rho_cut_sensitivity": np.asarray(sens, dtype=float),
+    "enclosed_disk_mass": np.asarray(encl, dtype=float),
+    "histograms": hists,
+    "jrho": jrho_hists,
+    "cylindrical": prof,
+    "parker": parker_prof,
+  }
 
 
 # =============================================================
@@ -1026,9 +974,6 @@ JRHO_YBINS_BOT = np.linspace(0.0, 20.0, 60)
 JRHO_R_INT_KM  = 10.0
 JRHO_THRESHOLD = 1.0e-5
 
-VPROF_ZMAX = 1.5 # outer |z|/R of the vertical profiles
-VPROF_DR   = 0.1 # relative half-width of the annuli
-
 BAVG_RHO_DISK  = 1.0e8  # g/cm^3, disk density cut of Izquierdo et al. (2025)
 BAVG_BULK_FRAC = 0.75   # bulk = densest cells holding this fraction of the disk mass
 
@@ -1036,6 +981,8 @@ ANISO_RHO_MIN = 1.0e7 # g/cm^3, density cut of alpha_ij (Hayashi et al. 2023)
 ANISO_NZ      = 40    # z/R bins in [-1, 1] of the azimuthal mean velocity
 
 MEV_PER_FM3_TO_CGS = MEV * 1.0e39 # erg/cm^3 per MeV/fm^3
+
+OUTPUT_FILE = "disk.h5"
 
 
 # =============================================================
@@ -1140,121 +1087,561 @@ def wpercentile(x: np.ndarray, w: np.ndarray, q: float | list[float]) -> np.ndar
 # =============================================================
 # Analyze.
 # =============================================================
-def analyze(args: argparse.Namespace) -> None:
+def _write_snapshot(path: Path, res: dict) -> None:
   """
-  Run the disk analysis over every snapshot under simpath.
+  Write the outputs of one snapshot into its group of disk.h5.
 
   Parameters:
-  args (argparse.Namespace): Parsed command-line arguments:
-    simpath (str): simulation directory holding the output-XXXX segments, or
-                   (without batchtools) the directory of the dumps.
-    batchtools (bool): whether simpath holds batchtools output-XXXX segments.
-    source (str): 'bin' (3D bin dumps) or 'sph' (sph volume); the dumps are found by
-                  the fields in FIELDS, whatever their output block names.
-    jobname (str): only use dumps named <jobname>.* (default: all).
-    drop_first_bins (int): drop snapshots whose counter is below this (inspiral).
-    eos_table (str): path to the .h5 CompOSE table used for the evolution.
-    tracker (str): path to one of the tracker files (merged into one segment
-                   with BatchMerger; currently only supported this way).
-    horizon (str): path to the horizon summary file if existing (merged into
-                   one segment with BatchMerger; currently only supported this way).
-    outdir (str): path to the output directory, where files are written.
-    rho_cut (float): lower density threshold to identify the disk (default: 1e6 g/cm^3).
-                     Sensitivity information about that threshold is also in
-                     the output.
-    rho_keep (float): cells below this threshold are dropped from the start (in g/cm^3).
-                      Default is 1.5 times the simulation's density floor.
-    rho_remnant (float): upper density threshold to identify a possible remnant NS (in g/cm^3).
-                         Default is 1e13 g/cm^3.
-    bound_criterion (str): either use the Bernoulli or geodesic criterion to separate the
-                           ejecta from the disk.
-    r_exclude (float): exclude the region r < this (in code units) around a remnant
-                       BH. Default is the AH radius if given.
-    center (list): center of the compact object. If not given, the tracker file has to
-                   be given.
-    r_disk_max (float): outer cylindrical radius for the disk in code units (without the
-                        bound tidal tail might count as part of the disk).
-    nbins (int): number of cylindrical radius bins for the radial profiles. Default: 64.
-    rmax (float): outer edge of the radial profiles (in code units).
-    parker_dir (str): direction n of the Parker/Newcomb derivatives, either z (away from
-                      the midplane) or r (radially from the BH). Default: z.
-    parker_eps (float): mask the criteria where the gradients along n times dz fall below
-                        this (e.g. the midplane). Default: 1e-3.
-    parker_rmax (float): outer spherical radius of the Parker profiles (in code units).
-                         Default: rmax.
-    parker_smooth (int): box-smoothing width in cells before differencing (1 = none).
-                         Default: 3.
-    vprof_R (list): cylindrical radii of the vertical profiles (in code units).
-    n_workers (int): number of worker processes per snapshot loop.
-    print_memory (bool): print peak memory usage by workers.
+  path (Path): Path to disk.h5.
+  res (dict): Outputs of _process_snapshot_disk.
 
   Returns:
   None.
   """
-  # Find the snapshots holding every field.
-  streams = scan(dump_dirs(args.simpath, args.source, args.batchtools), args.source, args.jobname)
-  snaps = find(streams, FIELDS, volume=args.source == "sph")
-  if args.drop_first_bins is not None:
-    snaps = [s for s in snaps if int(s.tag) >= args.drop_first_bins]
-  if not snaps:
-    raise SystemExit("No complete disk snapshot found!")
+  with h5py.File(path, "a") as f:
+    if res["snapshot"] in f:
+      del f[res["snapshot"]]
+    g = f.create_group(res["snapshot"])
+    for k, v in res["attrs"].items():
+      g.attrs[k] = v
 
-  # Skip snapshots that a previous run already finished.
-  if not args.overwrite:
-    done = [s for s in snaps if os.path.exists(scalars_path(args.outdir, s.tag))]
-    if done:
-      print(f"{_style('$', _DIM)} Skipping {_style(len(done), _BOLD)} snapshots already in {_style(args.outdir, _CYAN)} (--overwrite to redo)")
-      snaps = [s for s in snaps if s not in done]
+    s = g.create_group("scalars")
+    for k, v in res["scalars"].items():
+      s[k] = np.asarray(v, dtype=float)
+    s["rho_cut_sensitivity"] = res["rho_cut_sensitivity"]
+    s["rho_cut_sensitivity"].attrs["columns"] = "rho_cut_g_cm3 M_disk_MSUN_CGS cells M_ejecta_MSUN_CGS"
+    s["enclosed_disk_mass"] = res["enclosed_disk_mass"]
+    s["enclosed_disk_mass"].attrs["columns"] = "R M_MSUN_CGS"
+
+    h = g.create_group("histograms")
+    for k, (edges, mass) in res["histograms"].items():
+      h[f"{k}/edges"] = edges
+      h[f"{k}/mass"]  = mass
+    j = h.create_group("jrho")
+    for k, v in res["jrho"].items():
+      j[k] = v
+    j["rho_edges"], j["j_edges"], j["jspec_edges"] = JRHO_XBINS, JRHO_YBINS_TOP, JRHO_YBINS_BOT
+
+    for name in ("cylindrical", "parker"):
+      p = g.create_group(f"profiles/{name}")
+      for k, v in res[name].items():
+        p[k] = np.asarray(v, dtype=float)
+    g.attrs["complete"] = True
+
+
+def analyze(simpath: str, outdir: str, eos_table: str, batchtools: bool = True,
+            source: str = "bin", jobname: str | None = None,
+            drop_first_bins: int | None = None, tracker: "str | Path | Tracker | None" = None,
+            horizon: "str | Path | HorizonFinder | None" = None, rho_cut: float = 1.0e6, rho_keep: float | None = None,
+            rho_remnant: float = 1.0e13, bound_criterion: str = "bernoulli",
+            r_exclude: float | None = None, center: list | None = None,
+            r_disk_max: float | None = None, nbins: int = 64, rmax: float = 1000.0,
+            parker_dir: str = "z", parker_eps: float = 1.0e-3, parker_rmax: float | None = None,
+            parker_smooth: int = 3, n_workers: int | None = None, overwrite: bool = False,
+            print_memory: bool = False) -> None:
+  """
+  Run the disk analysis over every snapshot under simpath and write it to <outdir>/disk.h5.
+
+  Parameters:
+  simpath (str): simulation directory holding the output-XXXX segments, or (without
+                 batchtools) the directory of the dumps.
+  outdir (str): output directory.
+  eos_table (str): path to the .h5 CompOSE table used for the evolution.
+  batchtools (bool): whether simpath holds batchtools output-XXXX segments.
+  source (str): 'bin' (3D bin dumps) or 'sph' (sph volume); the dumps are found by the
+                fields in FIELDS, whatever their output block names.
+  jobname (str): only use dumps named <jobname>.* (default: all).
+  drop_first_bins (int): drop snapshots whose counter is below this (inspiral).
+  tracker (str | Tracker): path to the merged tracker file, or a loaded Tracker
+                           (its object 0 is used).
+  horizon (str | HorizonFinder): path to the merged horizon summary file, or a
+                                 loaded HorizonFinder.
+  rho_cut (float): lower density threshold of the disk [g/cm^3].
+  rho_keep (float): cells below this are dropped from the start [g/cm^3]
+                    (default: 1.5 times the simulation's density floor).
+  rho_remnant (float): upper density threshold excluding a remnant NS [g/cm^3].
+  bound_criterion (str): 'bernoulli' or 'geodesic' to separate the ejecta from the disk.
+  r_exclude (float): exclude r < this around the BH [code units] (default: the AH radius).
+  center (list): center of the compact object, without a tracker file.
+  r_disk_max (float): outer cylindrical radius of the disk [code units].
+  nbins (int): number of radial bins of the profiles.
+  rmax (float): outer edge of the radial profiles [code units].
+  parker_dir (str): direction of the Parker/Newcomb derivatives, 'z' or 'r'.
+  parker_eps (float): mask the criteria where the gradients along n times dz fall below this.
+  parker_rmax (float): outer spherical radius of the Parker profiles (default: rmax).
+  parker_smooth (int): box-smoothing width in cells before differencing (1 = none).
+  n_workers (int): number of worker processes.
+  overwrite (bool): reprocess snapshots already in disk.h5.
+  print_memory (bool): print the peak memory usage of the workers.
+
+  Returns:
+  None.
+  """
+  streams = scan(dump_dirs(simpath, source, batchtools), source, jobname)
+  snaps = find(streams, FIELDS, volume=source == "sph")
+  if drop_first_bins is not None:
+    snaps = [s for s in snaps if int(s.tag) >= drop_first_bins]
+  if not snaps:
+    raise RuntimeError("No complete disk snapshot found!")
+
+  os.makedirs(outdir, exist_ok=True)
+  path = Path(outdir, OUTPUT_FILE)
+  if not overwrite and path.is_file():
+    with h5py.File(path, "r") as f:
+      done = {k for k, g in f.items() if g.attrs.get("complete", False)}
+    skipped = [s for s in snaps if s.tag in done]
+    if skipped:
+      print(f"{_style('$', _DIM)} Skipping {_style(len(skipped), _BOLD)} snapshots already in {_style(path, _CYAN)} (--overwrite to redo)")
+      snaps = [s for s in snaps if s.tag not in done]
     if not snaps:
       print(f"{_style('$', _DIM)} Nothing left to do.")
       return
 
-  # Load the EOS and tracker/horizon files.
-  eos       = EOSTable(args.eos_table)
-  if args.tracker is not None:
-    tracker   = Tracker.from_file(args.tracker).tracker_data[0]
-  else:
-    tracker   = None
+  eos = EOSTable(eos_table)
+  trackers = {}
+  if isinstance(tracker, (str, Path)):
+    stem = Path(tracker).name.rsplit(".co_", 1)[0]
+    trackers = {0: Tracker.from_file(tracker).tracker_data[0]}
+    for f in sorted(Path(tracker).parent.glob(f"{stem}.co_*.txt")):
+      ico = f.stem.rsplit(".co_", 1)[-1]
+      if ico.isdigit() and int(ico) not in trackers and f != Path(tracker):
+        trackers[int(ico)] = Tracker.from_file(f, int(ico)).tracker_data[int(ico)]
+  elif tracker is not None:
+    trackers = dict(tracker.tracker_data or {})
+  if isinstance(horizon, (str, Path)):
+    horizon = HorizonFinder.from_file(horizon)
+  horizon_data = horizon.horizon_data if horizon is not None else None
+  parker_rmax = rmax if parker_rmax is None else parker_rmax
 
-  if args.horizon is not None:
-    horizon   = HorizonFinder.from_file(args.horizon).horizon_data
-  else:
-    horizon   = None
+  with h5py.File(path, "a") as f:
+    f.attrs.update({
+      "source": source, "rho_cut_g_cm3": rho_cut, "rho_remnant_g_cm3": rho_remnant,
+      "bound_criterion": bound_criterion,
+      "r_disk_max": np.nan if r_disk_max is None else r_disk_max,
+      "nbins": nbins, "rmax": rmax, "parker_dir": parker_dir, "parker_eps": parker_eps,
+      "parker_rmax": parker_rmax, "parker_smooth": parker_smooth,
+      "L_cm": L_UNIT, "T_s": T_UNIT, "rho_g_cm3": RHO_UNIT, "P_erg_cm3": P_UNIT,
+      "B_G": B_UNIT, "J_cgs": J_UNIT,
+    })
 
-  init_args = (eos, tracker, horizon)
-
-  # Prepare the worker arguments.
-  n_workers = args.n_workers or default_workers()
-
-  worker_args = [(snap, args.rho_cut, args.rho_keep, args.rho_remnant,
-                  args.bound_criterion, args.r_exclude, args.center,
-                  args.r_disk_max, args.nbins, args.rmax,
-                  args.slice_extent, args.slice_npts,
-                  args.parker_dir, args.parker_eps,
-                  args.parker_rmax if args.parker_rmax is not None else args.rmax,
-                  args.parker_smooth, args.vprof_R, args.outdir, args.print_memory)
-                 for snap in snaps]
+  n_workers = n_workers or default_workers()
+  worker_args = [(snap, rho_cut, rho_keep, rho_remnant, bound_criterion, r_exclude, center,
+                  r_disk_max, nbins, rmax, parker_dir, parker_eps, parker_rmax,
+                  parker_smooth, print_memory) for snap in snaps]
   print(f"{_style('$', _DIM)} Processing {_style(len(worker_args), _BOLD)} snapshots with n_worker={_style(n_workers, _BOLD)}...")
+  for res in pool_imap(_process_snapshot_disk, worker_args, n_workers,
+                       initializer=_init_disk_worker,
+                       initargs=(eos, trackers, horizon_data), progress=True):
+    _write_snapshot(path, res)
+  print(f"{_style('$', _DIM)} All outputs saved to {_style(path, _CYAN)}")
 
-  # Make directories.
-  os.makedirs(Path(args.outdir, "scalars"), exist_ok=True)
-  os.makedirs(Path(args.outdir, "profiles"), exist_ok=True)
-  os.makedirs(Path(args.outdir, "histograms"), exist_ok=True)
-  os.makedirs(Path(args.outdir, "jrho"), exist_ok=True)
-  os.makedirs(Path(args.outdir, "slices"), exist_ok=True)
-  os.makedirs(Path(args.outdir, "parker"), exist_ok=True)
 
-  # Parallel snapshot loop.
-  pool_map(_process_snapshot_disk, worker_args, n_workers,
-           initializer=_init_disk_worker, initargs=init_args, progress=True)
+# =============================================================
+# Plotting.
+# =============================================================
+SCALAR_PANELS = [
+  (r"$M_\mathrm{disk}$ [$M_\odot$]", False, (("M_MSUN_CGS", None),)),
+  (r"$\langle Y_e\rangle$", False, (("Ye_mean", None),)),
+  (r"$\langle T\rangle$ [MeV]", False, (("T_mean_MeV", None),)),
+  (r"length [$M_\odot$]", False, (("Rcyl_mean", r"$\langle R\rangle$"),
+                                  ("z_rms", r"$z_\mathrm{rms}$"))),
+  (r"$B$ [G]", True, (("B_rms_G", r"$B_\mathrm{rms}$"), ("B_max_G", r"$B_\mathrm{max}$"))),
+  (r"$Q_z$ (median)", True, (("Q_z_pct", None),), 10.0),
+  (r"$Q_\phi$ (median)", True, (("Q_phi_pct", None),), 20.0),
+  (r"$\beta^{-1}$ (median)", True, (("betainv_pct", None),)),
+]
+
+HIST_PANELS = [
+  ("Ye", r"$Y_e$", False),
+  ("entropy_kB", r"$s$ [$k_B$/baryon]", False),
+  ("T_MeV", r"$T$ [MeV]", True),
+  ("dz_m", r"$\Delta z$ [m]", True),
+]
+
+PROFILE_PANELS = [
+  ("Sigma_g_cm2", r"$\Sigma$ [g cm$^{-2}$]", True),
+  ("rho_mean_g_cm3", r"$\rho$ [g cm$^{-3}$]", True),
+  ("Ye_mean", r"$Y_e$", False),
+  ("T_mean_MeV", r"$T$ [MeV]", True),
+  ("H_over_R", r"$H/R$", False),
+  ("Omega_rad_s", r"$\Omega$ [rad s$^{-1}$]", True),
+]
+PARKER_CURVES = [("P_f_unstable", r"$\mathcal{P} < 0$"), ("N_f_unstable", r"$\mathcal{N}_u < 0$")]
+Q_CURVES = [("Q_z_p50", r"$Q_z$", 10.0), ("Q_phi_p50", r"$Q_\phi$", 20.0)]
+
+PARKER_SPACETIME_PANELS = [
+  ("P_p50", r"$\mathcal{P}$ (median)", "RdBu_r", Normalize, (-0.5, 0.5), True),
+  ("N_p50", r"$\mathcal{N}_u$ (median)", "RdBu_r", Normalize, (-1.0, 1.0), True),
+  ("betainv_mean", r"$\langle\beta^{-1}\rangle_V$", "viridis", LogNorm, (1.0e-6, 1.0e1), False),
+]
+PARKER_RHO_STYLES = ["dotted", "dashdot", "dashed", "solid"]
+PARKER_RHO_LEVELS = [1.0e9, 1.0e10, 1.0e11, 1.0e12]
+MASK_COLOR = "0.6"
+FRAME_DPI  = 100
+
+
+def _load(outdir: str) -> list[dict]:
+  """
+  Every complete snapshot of disk.h5, sorted by time.
+
+  Parameters:
+  outdir (str): Disk analysis directory.
+
+  Returns:
+  list of {'snap', 'time', 'scalars', 'hist', 'jrho', 'cylindrical', 'parker'}.
+  """
+  path = Path(outdir, OUTPUT_FILE)
+  if not path.is_file():
+    return []
+  out = []
+  with h5py.File(path, "r") as f:
+    for name, g in f.items():
+      if not g.attrs.get("complete", False):
+        continue
+      hist = g["histograms"]
+      out.append({
+        "snap": name,
+        "time": float(g.attrs["time_code"]),
+        "scalars": {k: v[()] for k, v in g["scalars"].items()},
+        "hist": {k: (hist[k]["edges"][:], hist[k]["mass"][:]) for k in hist if k != "jrho"},
+        "jrho": {k: v[:] for k, v in hist["jrho"].items()},
+        "cylindrical": {k: v[:] for k, v in g["profiles/cylindrical"].items()},
+        "parker": {k: v[:] for k, v in g["profiles/parker"].items()},
+      })
+  return sorted(out, key=lambda d: d["time"])
+
+
+def _common_grid(data: list[dict], group: str, key: str) -> np.ndarray:
+  """
+  Log-spaced radii covering the profile grids of all snapshots.
+
+  Parameters:
+  data (list): Snapshots from _load.
+  group (str): 'cylindrical' or 'parker'.
+  key (str): Radius column, 'R_mid' or 'r_mid'.
+
+  Returns:
+  The common grid.
+  """
+  r = [d[group][key] for d in data]
+  return np.geomspace(min(x[0] for x in r), max(x[-1] for x in r), max(x.size for x in r))
+
+
+def _resample(d: dict, group: str, key: str, col: str, grid: np.ndarray) -> np.ndarray:
+  """
+  One profile column of a snapshot on the common grid.
+
+  Parameters:
+  d (dict): Snapshot from _load.
+  group (str): 'cylindrical' or 'parker'.
+  key (str): Radius column.
+  col (str): Profile column.
+  grid (np.ndarray): Common grid.
+
+  Returns:
+  The column on grid (NaN outside the snapshot's grid).
+  """
+  return np.interp(np.log(grid), np.log(d[group][key]), d[group][col], left=np.nan, right=np.nan)
+
+
+def _ylim(data: list[dict], get, logy: bool) -> tuple[float, float] | None:
+  """
+  Fixed y-limits from the maximum over all snapshots.
+
+  Parameters:
+  data (list): Snapshots from _load.
+  get (Callable): Snapshot -> values.
+  logy (bool): Logarithmic axis.
+
+  Returns:
+  (ymin, ymax), or None without positive values.
+  """
+  vals = np.concatenate([np.ravel(get(d)) for d in data])
+  vmax = vals[np.isfinite(vals)].max(initial=0.0)
+  if vmax <= 0:
+    return None
+  return (vmax * 1e-6, vmax * 1.5) if logy else (0.0, vmax * 1.1)
+
+
+def _scalar(data: list[dict], key: str) -> np.ndarray:
+  """
+  Time series of a scalar; the median for the percentile scalars.
+
+  Parameters:
+  data (list): Snapshots from _load.
+  key (str): Scalar name.
+
+  Returns:
+  The values over the snapshots.
+  """
+  out = []
+  for d in data:
+    v = np.atleast_1d(d["scalars"].get(key, np.nan)).astype(float)
+    out.append(v[v.size // 2])
+  return np.asarray(out)
+
+
+def _plot_scalars(data: list[dict], t: np.ndarray, xlabel: str, outfile: Path) -> None:
+  """
+  The most important disk scalars over time.
+
+  Parameters:
+  data (list): Snapshots from _load.
+  t (np.ndarray): Plot times [ms].
+  xlabel (str): Time axis label.
+  outfile (Path): Output figure.
+
+  Returns:
+  None.
+  """
+  fig, axes = plt.subplots(4, 2, figsize=(14, 10), sharex=True)
+  fig.subplots_adjust(hspace=0.06, wspace=0.3)
+  for ax, (label, logy, curves, *threshold) in zip(axes.flat, SCALAR_PANELS):
+    for i, (key, name) in enumerate(curves):
+      ax.plot(t, _scalar(data, key), color=COLORS[i], marker="o", ms=3, label=name)
+    for q in threshold:
+      ax.axhline(q, color="0.4", ls="--", lw=1.0)
+    if len(curves) > 1:
+      ax.legend(frameon=False)
+    if logy:
+      ax.set_yscale("log")
+    else:
+      ax.ticklabel_format(axis="y", useOffset=False)
+    ax.set_ylabel(label)
+  axes[3, 0].set_xlabel(xlabel)
+  axes[3, 1].set_xlabel(xlabel)
+  if t.size > 1:
+    axes[0, 0].set_xlim(t[0], t[-1])
+  savefig(fig, outfile, tight=False)
+
+
+def _plot_parker_spacetime(data: list[dict], t: np.ndarray, tlabel: str, outfile: Path) -> None:
+  """
+  r-t diagrams of P, N_u and 1/beta over all polar angles (cf. Fig. 7 of Jiang et al. 2025).
+
+  Parameters:
+  data (list): Snapshots from _load.
+  t (np.ndarray): Plot times [ms].
+  tlabel (str): Time axis label.
+  outfile (Path): Output figure.
+
+  Returns:
+  None.
+  """
+  if len(data) < 2:
+    print(f"  {_style('$', _DIM)} Fewer than two snapshots; skipping the Parker spacetime diagram.")
+    return
+  r = _common_grid(data, "parker", "r_mid")
+  grid = lambda col: np.asarray([_resample(d, "parker", "r_mid", col, r) for d in data])
+  rho = grid("rho_mean_g_cm3")
+
+  fig, axes = plt.subplots(1, len(PARKER_SPACETIME_PANELS), sharey=True,
+                           figsize=(6.0 * len(PARKER_SPACETIME_PANELS), 6.0))
+  for ax, (key, label, cmap_name, norm_cls, vrange, zero) in zip(axes, PARKER_SPACETIME_PANELS):
+    Z = np.ma.masked_invalid(grid(key))
+    cmap = plt.get_cmap(cmap_name).copy()
+    cmap.set_bad(MASK_COLOR)
+    im = ax.pcolormesh(r, t, Z, norm=norm_cls(*vrange), cmap=cmap, shading="nearest",
+                       rasterized=True)
+    if zero:
+      ax.contour(r, t, Z.filled(np.nan), levels=[0.0], colors="w", linewidths=1.0)
+    if np.isfinite(rho).any():
+      with np.errstate(divide="ignore", invalid="ignore"):
+        ax.contour(r, t, np.log10(rho), levels=np.log10(PARKER_RHO_LEVELS), colors="cyan",
+                   linestyles=PARKER_RHO_STYLES, linewidths=0.8)
+    ax.set_xscale("log")
+    ax.set_xlabel(r"$r$ [$M_\odot$]")
+    fig.colorbar(im, ax=ax, orientation="horizontal", location="top", extend="both",
+                 pad=0.02, label=label)
+  axes[0].set_ylabel(tlabel)
+  savefig(fig, outfile, tight=False)
+
+
+def _frames_histograms(data: list[dict], t: np.ndarray, t_name: str, folder: Path) -> None:
+  """
+  One frame of the disk mass histograms per snapshot, on fixed axes.
+
+  Parameters:
+  data (list): Snapshots from _load.
+  t (np.ndarray): Plot times [ms].
+  t_name (str): Name of the time axis.
+  folder (Path): Frame folder.
+
+  Returns:
+  None.
+  """
+  folder.mkdir(parents=True, exist_ok=True)
+  panels = [p for p in HIST_PANELS
+            if any(q == p[0] and np.any(d["hist"][q][1] > 0) for d in data for q in d["hist"])]
+  ncols = 2 if len(panels) == 4 else len(panels)
+  nrows = -(-len(panels) // ncols)
+  ylim = {q: _ylim(data, lambda d, q=q: d["hist"][q][1] if q in d["hist"] else np.nan, True)
+          for q, _, _ in panels}
+  xlim = {q: next((d["hist"][q][0][[0, -1]] for d in data if q in d["hist"])) for q, _, _ in panels}
+  for n, (d, ti) in enumerate(zip(data, t)):
+    fig, axes = plt.subplots(nrows, ncols, figsize=(6 * ncols, 4.5 * nrows), layout="constrained",
+                             squeeze=False)
+    for ax, (q, label, logx) in zip(axes.flat, panels):
+      if q in d["hist"]:
+        edges, mass = d["hist"][q]
+        ax.stairs(mass, edges, color=COLORS[2], lw=1.5)
+      ax.set(xlabel=label, yscale="log", xlim=xlim[q])
+      if logx:
+        ax.set_xscale("log")
+      if ylim[q] is not None:
+        ax.set_ylim(*ylim[q])
+    for ax in axes[:, 0]:
+      ax.set_ylabel(r"$M_\mathrm{disk}$ [$M_\odot$]")
+    fig.suptitle(rf"{t_name} = {ti:.2f} ms")
+    fig.savefig(folder / f"disk_histograms_{n:05d}.png", dpi=FRAME_DPI)
+    plt.close(fig)
+
+
+def _frames_jrho(data: list[dict], t: np.ndarray, t_name: str, folder: Path) -> None:
+  """
+  One frame of the j-rho histograms per snapshot, with a fixed color scale.
+
+  Parameters:
+  data (list): Snapshots from _load.
+  t (np.ndarray): Plot times [ms].
+  t_name (str): Name of the time axis.
+  folder (Path): Frame folder.
+
+  Returns:
+  None.
+  """
+  folder.mkdir(parents=True, exist_ok=True)
+  vmax = max(d["jrho"][k].max() for d in data for k in ("top_ext", "bot_ext"))
+  norm = LogNorm(vmin=JRHO_THRESHOLD, vmax=max(vmax, 10.0 * JRHO_THRESHOLD))
+  cmap = plt.get_cmap("magma").copy()
+  cmap.set_under("0.75")
+  inner = ListedColormap(["lightskyblue"])
+  handles = [Line2D([0], [0], color="g", ls="--", label=r"$j = a\rho$"),
+             Patch(facecolor="lightskyblue", label=rf"$r < {JRHO_R_INT_KM:g}$ km")]
+
+  for n, (d, ti) in enumerate(zip(data, t)):
+    h = d["jrho"]
+    a = float(_scalar([d], "j_mean")[0]) * JSPEC_UNIT
+    fig, axs = plt.subplots(2, sharex=True, figsize=(7, 9), layout="constrained",
+                            gridspec_kw={"height_ratios": [2, 1]})
+    for ax, part, ybins in ((axs[0], "top", h["j_edges"]), (axs[1], "bot", h["jspec_edges"])):
+      im = ax.pcolormesh(h["rho_edges"], ybins, np.where(h[f"{part}_ext"] > 0, h[f"{part}_ext"], np.nan).T,
+                         norm=norm, cmap=cmap, shading="auto", rasterized=True)
+      ax.pcolormesh(h["rho_edges"], ybins, np.where(h[f"{part}_int"] > 0, 1.0, np.nan).T,
+                    cmap=inner, alpha=0.6, shading="auto", rasterized=True)
+      ax.set_xscale("log")
+      ax.set_xlim(h["rho_edges"][0], h["rho_edges"][-1])
+      ax.set_ylim(ybins[0], ybins[-1])
+    axs[0].set_yscale("log")
+    axs[0].set_ylabel(r"$j$ [g cm$^{-1}$ s$^{-1}$]")
+    axs[1].set_xlabel(r"$\rho$ [g cm$^{-3}$]")
+    axs[1].set_ylabel(r"$j/\rho$ [$10^{16}$ cm$^2$ s$^{-1}$]")
+    if np.isfinite(a):
+      axs[0].plot(h["rho_edges"], a * h["rho_edges"], "g--")
+      axs[1].axhline(a * 1.0e-16, color="g", ls="--")
+    axs[0].legend(handles=handles, loc="upper left", frameon=False, fontsize=12)
+    fig.colorbar(im, ax=axs, location="top", aspect=40, extend="min", label="mass fraction")
+    fig.suptitle(rf"{t_name} = {ti:.2f} ms")
+    fig.savefig(folder / f"disk_jrho_{n:05d}.png", dpi=FRAME_DPI)
+    plt.close(fig)
+
+
+def _frames_profiles(data: list[dict], t: np.ndarray, t_name: str, folder: Path) -> None:
+  """
+  One frame of the radial and Parker profiles per snapshot, on fixed axes.
+
+  Parameters:
+  data (list): Snapshots from _load.
+  t (np.ndarray): Plot times [ms].
+  t_name (str): Name of the time axis.
+  folder (Path): Frame folder.
+
+  Returns:
+  None.
+  """
+  folder.mkdir(parents=True, exist_ok=True)
+  R = _common_grid(data, "cylindrical", "R_mid")
+  r = _common_grid(data, "parker", "r_mid")
+  ylim = {key: _ylim(data, lambda d, key=key: d["cylindrical"][key], logy)
+          for key, _, logy in PROFILE_PANELS}
+  ylim["Q"] = _ylim(data, lambda d: np.concatenate([d["cylindrical"][k] for k, _, _ in Q_CURVES]), True)
+  mosaic = [[k for k, _, _ in PROFILE_PANELS[:4]], [k for k, _, _ in PROFILE_PANELS[4:]] + ["Q", "parker"]]
+
+  for n, (d, ti) in enumerate(zip(data, t)):
+    fig, axes = plt.subplot_mosaic(mosaic, figsize=(20, 9), layout="constrained")
+    for key, label, logy in PROFILE_PANELS:
+      ax = axes[key]
+      ax.plot(R, _resample(d, "cylindrical", "R_mid", key, R), color=COLORS[2])
+      ax.set(xscale="log", xlim=(R[0], R[-1]), xlabel=r"$R$ [$M_\odot$]", ylabel=label)
+      if logy:
+        ax.set_yscale("log")
+      if ylim[key] is not None:
+        ax.set_ylim(*ylim[key])
+    ax = axes["Q"]
+    for i, (key, label, threshold) in enumerate(Q_CURVES):
+      ax.plot(R, _resample(d, "cylindrical", "R_mid", key, R), color=COLORS[i], label=label)
+      ax.axhline(threshold, color=COLORS[i], ls="--", lw=1.0)
+    ax.set(xscale="log", yscale="log", xlim=(R[0], R[-1]), xlabel=r"$R$ [$M_\odot$]",
+           ylabel=r"$Q$ (median)")
+    if ylim["Q"] is not None:
+      ax.set_ylim(*ylim["Q"])
+    ax.legend(frameon=False, loc="upper right")
+    ax = axes["parker"]
+    for i, (key, label) in enumerate(PARKER_CURVES):
+      ax.plot(r, _resample(d, "parker", "r_mid", key, r), color=COLORS[i], label=label)
+    ax.set(xscale="log", xlim=(r[0], r[-1]), ylim=(0.0, 1.0), xlabel=r"$r$ [$M_\odot$]",
+           ylabel="unstable volume fraction")
+    ax.legend(frameon=False, loc="upper right")
+    fig.suptitle(rf"{t_name} = {ti:.2f} ms")
+    fig.savefig(folder / f"disk_profiles_{n:05d}.png", dpi=FRAME_DPI)
+    plt.close(fig)
+
+
+@mpl.rc_context(STYLE)
+def plot(outdir: str, t_merger: float | None = None, fps: int = 12, stride: int = 1) -> None:
+  """
+  Plot the disk scalars and the Parker spacetime diagram, and render the movies of the
+  histograms, the j-rho histograms and the profiles (their frames are deleted).
+
+  Parameters:
+  outdir (str): Disk analysis directory; the outputs go there too.
+  t_merger (float): Merger time [M_sun]; the time axis is then t - t_merger [ms].
+  fps (int): Frames per second of the movies.
+  stride (int): Use every stride-th snapshot in the movies.
+
+  Returns:
+  None.
+  """
+  data = _load(outdir)
+  if not data:
+    print(f"  {_style('$', _DIM)} No disk output found; skipping.")
+    return
+  t_ms, xlabel = time_axis(t_merger)
+  t = t_ms(np.array([d["time"] for d in data]))
+  t_name = xlabel.removesuffix(" [ms]")
+
+  _plot_scalars(data, t, xlabel, Path(outdir, "disk_scalars.png"))
+  _plot_parker_spacetime(data, t, xlabel, Path(outdir, "disk_parker_spacetime.png"))
+
+  frames = Path(tempfile.mkdtemp(prefix=".frames_", dir=outdir))
+  try:
+    _frames_histograms(data, t, t_name, frames / "histograms")
+    _frames_jrho(data, t, t_name, frames / "jrho")
+    _frames_profiles(data, t, t_name, frames / "profiles")
+    make_movies(frames, Path(outdir), prefix="disk", fps=fps, stride=stride, delete_frames=True)
+  finally:
+    shutil.rmtree(frames, ignore_errors=True)
 
 
 # =============================================================
 # Main.
 # =============================================================
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
   """
   Command-line entry point of the disk analysis.
+
+  Parameters:
+  argv (list[str]): Command-line arguments (default: sys.argv).
 
   Returns:
   None.
@@ -1262,7 +1649,7 @@ def main() -> None:
   ap = argparse.ArgumentParser(
       description="Post-merger disk diagnostics for AthenaK data.",
       formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-  ap.add_argument("--simpath", "--bindir", dest="simpath", required=True,
+  ap.add_argument("--simpath", "--bindir", dest="simpath", default=None,
                   help="simulation directory holding the output-XXXX segments, "
                        "or (with --no-batchtools) the directory of the dumps")
   ap.add_argument("--batchtools", action=argparse.BooleanOptionalAction, default=True,
@@ -1274,12 +1661,10 @@ def main() -> None:
                   help="only use dumps named <jobname>.* [default: all]")
   ap.add_argument("--drop-first-bins", default=None, type=int,
                   help="Drop snapshots whose counter is below this (inspiral).")
-  ap.add_argument("--eos-table",
+  ap.add_argument("--eos-table", default=None,
                   help="CompOSE .h5 used by the run (for h and entropy)")
-  ap.add_argument("--tracker", default=None,
-                    help="path to the tracker file")
-  ap.add_argument("--horizon", default=None,
-                    help="path to the horizon file")
+  ap.add_argument("--tracker", default=None, help="path to the tracker file")
+  ap.add_argument("--horizon", default=None, help="path to the horizon file")
   ap.add_argument("--outdir", required=True, help="where to write the results")
 
   ap.add_argument("--rho-cut", type=float, default=1.0e6,
@@ -1293,22 +1678,16 @@ def main() -> None:
                   default="bernoulli",
                   help="which criterion separates the disk from the ejecta")
   ap.add_argument("--r-exclude", type=float, default=None,
-                  help="exclude r < this (code units) around the BH"
+                  help="exclude r < this (code units) around the BH "
                        "[default: the AH radius from the horizon-finder]")
   ap.add_argument("--center", type=float, nargs=3, default=None,
-                  metavar=("X", "Y", "Z"),
-                  help="Centre of compact object")
+                  metavar=("X", "Y", "Z"), help="Centre of compact object")
   ap.add_argument("--r-disk-max", type=float, default=None,
                   help="optional outer cylindrical radius for the disk [code units]; "
                        "without it the bound tidal tail counts as disk")
-  ap.add_argument("--nbins", type=int, default=64,
-                  help="number of cylindrical-radius bins")
+  ap.add_argument("--nbins", type=int, default=64, help="number of radial bins")
   ap.add_argument("--rmax", type=float, default=1000.0,
                   help="outer edge of the radial profiles [code units]")
-  ap.add_argument("--slice-extent", type=float, default=100.0,
-                  help="half-width of the xy/xz Q slices around the center [code units]")
-  ap.add_argument("--slice-npts", type=int, default=512,
-                  help="number of points per axis of the xy/xz Q slices")
   ap.add_argument("--parker-dir", choices=("z", "r"), default="z",
                   help="direction of the Parker/Newcomb derivatives: z (away from the "
                        "midplane) or r (radially from the BH, as in Jiang et al. 2025)")
@@ -1320,21 +1699,39 @@ def main() -> None:
                        "[default: --rmax]")
   ap.add_argument("--parker-smooth", type=int, default=3,
                   help="box-smoothing width in cells before differencing (1 = none)")
-  ap.add_argument("--vprof-R", type=lambda v: [float(x) for x in v.split(",")],
-                  default=[20.0, 40.0, 80.0],
-                  help="comma-separated cylindrical radii of the vertical T, rho, "
-                       "Gamma_bg profiles [code units]")
 
   ap.add_argument("--n-workers", type=int, default=None,
                   help="Worker processes for the snapshot loop. "
-                        "Default: min(8, cpu_count()).")
+                       "Default: min(8, cpu_count()).")
   ap.add_argument("--overwrite", action="store_true",
-                  help="Reprocess snapshots whose results already exist in --outdir. "
+                  help="Reprocess snapshots already in <outdir>/disk.h5. "
                        "By default they are skipped.")
   ap.add_argument("--print-memory", action="store_true", help="print peak memory usage by workers")
-  args = ap.parse_args()
 
-  analyze(args)
+  ap.add_argument("--plot", action="store_true", help="Plot after the analysis.")
+  ap.add_argument("--plot-only", action="store_true",
+                  help="Skip the analysis and plot the existing disk.h5 in --outdir.")
+  ap.add_argument("--t-merger", type=float, default=None,
+                  help="Merger time [M_sun]; the plots then use t - t_merger.")
+  ap.add_argument("--fps", type=int, default=12, help="Frames per second of the movies.")
+  ap.add_argument("--stride", type=int, default=1, help="Use every stride-th snapshot in the movies.")
+  args = ap.parse_args(argv)
+
+  if not args.plot_only:
+    if args.simpath is None or args.eos_table is None:
+      ap.error("--simpath and --eos-table are required unless --plot-only is given!")
+    analyze(args.simpath, args.outdir, args.eos_table, batchtools=args.batchtools,
+            source=args.source, jobname=args.jobname, drop_first_bins=args.drop_first_bins,
+            tracker=args.tracker, horizon=args.horizon, rho_cut=args.rho_cut,
+            rho_keep=args.rho_keep, rho_remnant=args.rho_remnant,
+            bound_criterion=args.bound_criterion, r_exclude=args.r_exclude,
+            center=args.center, r_disk_max=args.r_disk_max, nbins=args.nbins,
+            rmax=args.rmax, parker_dir=args.parker_dir, parker_eps=args.parker_eps,
+            parker_rmax=args.parker_rmax, parker_smooth=args.parker_smooth,
+            n_workers=args.n_workers, overwrite=args.overwrite,
+            print_memory=args.print_memory)
+  if args.plot or args.plot_only:
+    plot(args.outdir, t_merger=args.t_merger, fps=args.fps, stride=args.stride)
 
 
 if __name__ == "__main__":

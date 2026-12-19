@@ -12,6 +12,7 @@ provide with the same interface.
 # =============================================================
 # Built-in libraries.
 from dataclasses import dataclass
+from pathlib import Path
 
 # Third-party libraries.
 import numpy as np
@@ -34,7 +35,7 @@ class Cells:
   Attributes:
   time  (float): simulation time [M_sun].
   tag     (str): snapshot tag for output file names.
-  pars   (dict): parfile parameters (empty for sph dumps).
+  pars   (dict): parfile parameters (for sph dumps from the parfile next to them, else empty).
   origin (np.ndarray): center of the sph volume, None for bin dumps.
   x, y, z (np.ndarray): cell-center coordinates.
   dV (np.ndarray): coordinate cell volume.
@@ -195,7 +196,7 @@ def read_cells(snap: Snapshot, rho_keep: float | None = None) -> Cells:
   Cells.
   """
   first = snap.sources['dens'][0]
-  reader = _read_amr if first.endswith('.bin') else _read_sph
+  reader = _read_amr if str(first).endswith('.bin') else _read_sph
   return reader(snap, rho_keep)
 
 
@@ -303,13 +304,31 @@ def _read_sph(snap: Snapshot, rho_keep: float | None) -> Cells:
   ir, ip, it = np.unravel_index(sel, fields['dens'].shape)
   st = np.sin(theta[it])
   dV = dvol.reshape(-1)[sel].astype(np.float32)
-  return Cells(time=ref.time, tag=snap.tag, pars={}, origin=ref.center,
+  return Cells(time=ref.time, tag=snap.tag, pars=_find_parfile(ref.path), origin=ref.center,
                x=ref.xc + radii[ir] * st * np.cos(phi[ip]),
                y=ref.yc + radii[ir] * st * np.sin(phi[ip]),
                z=ref.zc + radii[ir] * np.cos(theta[it]),
                dV=dV, dz=np.full(sel.size, np.nan, dtype=np.float32), h=np.cbrt(dV),
                dz_min=np.nan, data={n: v.reshape(-1)[sel] for n, v in fields.items()},
                grid=SphGrid(radii, theta, phi, ref.center, sel), ncells_total=ncells_total)
+
+
+def _find_parfile(path: str) -> dict:
+  """
+  Parameters of the parfile in the directory of a dump or the one above it.
+
+  Parameters:
+  path (str): Path to the dump.
+
+  Returns:
+  {block: {key: value}}, empty if no parfile is found.
+  """
+  for d in Path(path).resolve().parents[:2]:
+    found = sorted(d.glob("*.par"))
+    if found:
+      pick = next((f for f in found if f.name == "parfile.par"), found[0])
+      return parse_par_dump(pick.read_text().splitlines())
+  return {}
 
 
 def _radial_edges(r: np.ndarray) -> np.ndarray:

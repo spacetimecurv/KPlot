@@ -10,7 +10,8 @@ from kplot.system.waveforms import Waveform
 SIMPATH = "/path/to/sim"          # parent dir holding the output-XXXX segments
 EOS_TABLE = "/path/to/DD2.h5"     # PyCompOSE HDF5 table matching the simulation EOS
 OUTPUT_DIR = f"{SIMPATH}/analysis"
-RADIUS = 300.0                    # sph extraction radius [M_sun]
+RADIUS = 300.0                    # GW extraction radius [M_sun]
+RADII = (300.0, 400.0)            # sph extraction radii [M_sun], one group each in the .h5
 JOBNAME = "bns"                   # AthenaK job name prefixing the VTK files
 
 # All output-XXXX/sph segments are analysed together as one run.
@@ -31,33 +32,33 @@ if wave.t_merger is not None:
     sph_dirs,
     EOS_TABLE,
     OUTPUT_DIR,
-    radius=RADIUS,
+    radii=RADII,
     jobname=JOBNAME,
     dfloor=3e-15,      # density floor used in the simulation [code units]
     t_merger=wave.t_merger,
     t_post_ms=T_POST_MS,
     n_workers=8,       # login node: keep <= 4; compute node: the core count
   )
-  ejecta.plot(OUTPUT_DIR, RADIUS, wave.t_merger)
+  ejecta.plot(OUTPUT_DIR, wave.t_merger)
 
 # --- Step 2: neutrinos (M1 luminosities + mean energies per species) ---
-# Needs rad_m1_moments sph output at the same radius.
+# Needs rad_m1_moments sph output at the same radii.
 neutrinos.analyze(
   sph_dirs,
   OUTPUT_DIR,
-  radius=RADIUS,
+  radii=RADII,
   t_merger=wave.t_merger,
   jobname=JOBNAME,
   n_workers=8,
 )
-neutrinos.plot(OUTPUT_DIR, RADIUS, wave.t_merger)
+neutrinos.plot(OUTPUT_DIR, wave.t_merger)
 
 # --- Step 3: Poynting flux (luminosity + hemisphere movie) ---
 poynting.analyze(
   sph_dirs,
   OUTPUT_DIR,
-  radius=RADIUS,
+  radii=RADII,
   jobname=JOBNAME,
   n_workers=8,
 )
-poynting.plot(OUTPUT_DIR, RADIUS, wave.t_merger)
+poynting.plot(OUTPUT_DIR, wave.t_merger)
