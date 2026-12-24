@@ -60,6 +60,8 @@ DOMAIN="$(_cfg_get domain)"
 ZOOM_DOMAIN="$(_cfg_get zoom_domain)"
 UNITS="$(_cfg_get units)"
 TIME_UNITS="$(_cfg_get time_units)"
+TEMP_UNITS="$(_cfg_get temp_units)"
+TEMP_OFFSET="$(_cfg_get temp_offset)"
 DELETE_FRAMES="$(_cfg_get delete_frames)"
 PLOT_CONTOURS="$(_cfg_get plot_contours)"
 DENS_CONTOURS="$(_cfg_get dens_contours)"
@@ -75,6 +77,8 @@ ARGS=(--simpath "${SIMPATH}")
 [[ -n "${PLANE:-}"      ]] && ARGS+=(--plane      "${PLANE}")
 [[ -n "${COMPANION:-}"      ]] && ARGS+=(--companion      "${COMPANION}")
 [[ -n "${TIME_UNITS:-}" ]] && ARGS+=(--time-units "${TIME_UNITS}")
+[[ -n "${TEMP_UNITS:-}" ]] && ARGS+=(--temp-units "${TEMP_UNITS}")
+[[ -n "${TEMP_OFFSET:-}" ]] && ARGS+=(--temp-offset "${TEMP_OFFSET}")
 [[ -n "${UNITS:-}"      ]] && ARGS+=(--units      "${UNITS}")
 [[ "${BATCHTOOLS}"    == "false" ]] && ARGS+=(--no-batchtools)
 [[ "${SHOW_GRID}" == "true" ]] && ARGS+=(--show-grid)

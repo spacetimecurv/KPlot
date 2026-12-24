@@ -198,6 +198,9 @@ _LABELS = {
 # Variables that use a linear (not log) colorscale
 _LINEAR_VARS = {'temperature', 's_00', 'nu_energy', 'alpha'}
 _SYMLOG_VARS = {'stab_A_S': 1e-2, 'stab_A_L': 1e-2} # linthreshold in code units
+TEMP_UNITS   = ("MeV", "GK")
+MEV2GK       = au.cgs.MeV / au.cgs.kb / 1e9
+LOG_FALLBACK_VMIN = {'temperature': 0.1}
 
 # Convert geometrized to physical units.
 MSUN_TO_KM = au.unit_len_cgs / 1.0e5
@@ -307,7 +310,7 @@ def load_sections(path: str | None) -> list[str]:
   path (str): Path to the config.ini (None gives no sections).
 
   Returns:
-  List of 'name[=lo,hi,cmap]' tokens.
+  List of 'name[=lo,hi,cmap,scale]' tokens.
   """
   if not path: return []
 
@@ -330,26 +333,30 @@ def load_sections(path: str | None) -> list[str]:
   return [f"{name}={val}" if val else name for name, val in cp.items('sections')]
 
 
-# Parse a 'name[=lo,hi,cmap]' section token.
-def parse_section_spec(token: str) -> tuple[str, float | None, float | None, str | None]:
+# Parse a 'name[=lo,hi,cmap,scale]' section token.
+def parse_section_spec(token: str) -> tuple[str, float | None, float | None, str | None,
+                                            bool | None]:
   """
-  Parse a 'name[=lo,hi,cmap]' section token.
+  Parse a 'name[=lo,hi,cmap,scale]' section token.
 
   Parameters:
-  token (str): Section token.
+  token (str): Section token; scale is 'log' or 'lin'.
 
   Returns:
-  (name, vmin, vmax, cmap); empty fields become None.
+  (name, vmin, vmax, cmap, log); empty fields become None.
   """
   name, _, rest = token.partition('=')
   name = name.strip()
   if name not in SECTIONS + ["all"]:
     raise argparse.ArgumentTypeError(
       f"invalid section '{name}' (choose from {', '.join(SECTIONS + ['all'])})")
-  lo, hi, cmap = ([p.strip() for p in rest.split(',')] + ['', '', ''])[:3]
+  lo, hi, cmap, scale = ([p.strip() for p in rest.split(',')] + ['', '', '', ''])[:4]
   if cmap and cmap not in mpl.colormaps:
     raise argparse.ArgumentTypeError(f"unknown colormap '{cmap}' for section '{name}'")
-  return (name, float(lo) if lo else None, float(hi) if hi else None, cmap or None)
+  if scale.lower() not in ('', 'log', 'lin'):
+    raise argparse.ArgumentTypeError(f"unknown scale '{scale}' for section '{name}' (log or lin)")
+  log = {'log': True, 'lin': False}.get(scale.lower())
+  return (name, float(lo) if lo else None, float(hi) if hi else None, cmap or None, log)
 
 
 # =============================================================
@@ -890,14 +897,16 @@ def _plot_timeseries(time: np.ndarray, values: np.ndarray, ylabel: str, figpath:
 # =============================================================
 # Main plotting interface function, to plot variable
 # in specific unit system.
-def plot_params(var: str, units: str = 'code') -> tuple[float, str, bool, float | None,
-                                                        float | None]:
+def plot_params(var: str, units: str = 'code', temp_units: str = 'MeV',
+                temp_offset: float = 0.0) -> tuple[float, str, bool, float | None, float | None]:
   """
   Render parameters for var in units.
 
   Parameters:
   var (str): Variable name (e.g. 'dens', 'abs_1:0').
   units (str): 'code', 'cgs', or 'ngs'.
+  temp_units (str): Temperature units, 'MeV' or 'GK'.
+  temp_offset (float): Offset subtracted from the temperature, in temp_units.
 
   Returns:
   (scale, label, use_log, vmin, vmax): scale multiplies the code values, use_log
@@ -906,12 +915,21 @@ def plot_params(var: str, units: str = 'code') -> tuple[float, str, bool, float 
   scale   = _SCALES.get((var, units), 1.0)
   label   = _LABELS.get((var, units), _LABELS.get((var, 'code'), var))
   use_log = var not in _LINEAR_VARS
+  if var == 'temperature' and temp_units == 'GK':
+    scale, label = MEV2GK, r"$T~[\mathrm{GK}]$"
+  if var == 'temperature' and temp_offset:
+    sign = '-' if temp_offset > 0 else '+'
+    label = (rf"$T {sign} {abs(temp_offset):g}~\mathrm{{{temp_units}}}"
+             rf"~[\mathrm{{{temp_units}}}]$")
 
   # Defaults stored in code units and converted to target units.
   vmin_code = _CODE_VMIN.get(var)
   vmax_code = _CODE_VMAX.get(var)
   vmin = vmin_code * scale if vmin_code is not None else None
   vmax = vmax_code * scale if vmax_code is not None else None
+  if var == 'temperature' and temp_offset:
+    vmin = vmin - temp_offset if vmin is not None else None
+    vmax = vmax - temp_offset if vmax is not None else None
 
   return scale, label, use_log, vmin, vmax
 
@@ -1633,7 +1651,8 @@ class SystemPlotter:
                show_horizon: bool = False, skip_existing: bool = False,
                show_path: bool = False, path_length: float | None = None,
                path_fade: bool = True, show_marker: bool = True,
-               zoom_domain: tuple | None = None, t_merger: float | None = None) -> None:
+               zoom_domain: tuple | None = None, t_merger: float | None = None,
+               temp_units: str = "MeV", temp_offset: float = 0.0) -> None:
     """
     Initialize the SystemPlotter.
 
@@ -1662,12 +1681,17 @@ class SystemPlotter:
                          (domain) with one tracker-following zoom panel per object
                          above it; the companion panel is then not drawn.
     t_merger (float): Merger time.
+    temp_units (str): Temperature units, 'MeV' or 'GK'.
+    temp_offset (float): Offset subtracted from the temperature slices, in temp_units;
+                         only with a linear scale.
     """
     # Check if plane and time units fit the supported formats.
     if plane not in PLANES:
       raise ValueError(f"plane must be one of {PLANES}, got {plane!r}")
     if time_units not in TIME_UNITS:
       raise ValueError(f"time_units must be one of {TIME_UNITS}, got {time_units!r}")
+    if temp_units not in TEMP_UNITS:
+      raise ValueError(f"temp_units must be one of {TEMP_UNITS}, got {temp_units!r}")
 
     # Paths and file names/prefixes.
     self.simpath       = simpath
@@ -1678,6 +1702,8 @@ class SystemPlotter:
     # Plotting-specific choices.
     self.units         = units
     self.time_units    = time_units
+    self.temp_units    = temp_units
+    self.temp_offset   = float(temp_offset or 0.0)
     self.plane         = plane
     self.companion     = companion if plane == "xy" and zoom_domain is None else "none"
     self.domain        = domain
@@ -1838,11 +1864,19 @@ class SystemPlotter:
           dens_comp_prefix = self.slice_prefixes(["dens"], self.companion)[0]
       except LookupError as err:
         print(f"  {_style('$', _DIM)} No density contours: {err}")
-    scale, label, use_log, lo, hi = plot_params(var_key, self.units)
-    u_lo, u_hi, u_cmap = self.overrides.get(self.section, (None, None, None))
+    temp_offset = self.temp_offset if var_key == "temperature" else 0.0
+    scale, label, use_log, lo, hi = plot_params(var_key, self.units, self.temp_units, temp_offset)
+    u_lo, u_hi, u_cmap, u_log = self.overrides.get(self.section, (None, None, None, None))
     cmap = u_cmap or cmap
     if u_lo is not None: lo = u_lo
     if u_hi is not None: hi = u_hi
+    if u_log is not None: use_log = u_log
+    if use_log and temp_offset:
+      raise ValueError(f"[{self.section}] temp_offset requires a linear scale")
+    if use_log and var_key not in _SYMLOG_VARS and lo is not None and lo <= 0.0:
+      if var_key not in LOG_FALLBACK_VMIN or u_lo is not None:
+        raise ValueError(f"[{self.section}] log scale needs vmin > 0, got {lo}")
+      lo = LOG_FALLBACK_VMIN[var_key] * scale
     if var_key in _SYMLOG_VARS:
       linthresh = 10.0**np.round(np.log10(_SYMLOG_VARS[var_key] * scale))
       norm = SymLogNorm(linthresh=linthresh, vmin=lo, vmax=hi, base=10)
@@ -1899,8 +1933,14 @@ class SystemPlotter:
     None.
     """
     print("[temperature] Rendering temperature frames...")
-    self.render_field("temperature",
-                       "temperature")
+    if not self.temp_offset:
+      self.render_field("temperature",
+                         "temperature")
+      return
+    scale = plot_params("temperature", self.units, self.temp_units)[0]
+    self.render_field("derived:temperature_offset", f"temperature_m{self.temp_offset:g}{self.temp_units}",
+                      var_key="temperature",
+                      derived=(functools.partial(np.add, -self.temp_offset / scale), ["temperature"]))
 
 
   def s00(self) -> None:
@@ -2169,14 +2209,16 @@ class SystemPlotter:
     Run the requested sections.
 
     Parameters:
-    sections (list): Section names or 'name=vmin,vmax,cmap' tokens (or parsed
+    sections (list): Section names or 'name=vmin,vmax,cmap,scale' tokens (or parsed
                      tuples), or containing 'all' to run everything.
 
     Returns:
     None.
     """
     specs = [s if isinstance(s, tuple) else parse_section_spec(s) for s in sections]
-    self.overrides = {name: (lo, hi, cmap) for name, lo, hi, cmap in specs}
+    self.overrides = {name: (lo, hi, cmap, log) for name, lo, hi, cmap, log in specs}
+    if self.temp_offset and self.overrides.get("temperature", (None,) * 4)[3]:
+      raise ValueError("temp_offset requires a linear temperature scale (got 'log')")
     sections = [name for name, *_ in specs]
     if not self.output_dirs:
       if self.batchtools:
@@ -2207,7 +2249,9 @@ class SystemPlotter:
     print(f"Zoom     : {self.zoom_domain if self.zoom_domain is not None else 'off'}")
     print(f"Units    : {self.units}  (spatial axes in "
           f"{'M_sun' if self.coord_scale == 1.0 else 'km'})")
-    print(f"Time     : {self.time_axis}\n")
+    print(f"Time     : {self.time_axis}")
+    print(f"Temp     : {self.temp_units}"
+          f"{f'  (offset {self.temp_offset:g})' if self.temp_offset else ''}\n")
 
     table = self._dispatch_table()
     for name, func in table.items():
@@ -2249,6 +2293,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--time-units", dest="time_units", default="Msun",
                       choices=list(TIME_UNITS),
                       help="Time display units for titles/axes: Msun [default] or ms")
+  parser.add_argument("--temp-units", dest="temp_units", default="MeV", choices=list(TEMP_UNITS),
+                      help="Temperature units of the temperature slices: MeV [default] or GK")
+  parser.add_argument("--temp-offset", dest="temp_offset", type=float, default=0.0,
+                      help="Offset subtracted from the temperature slices, in --temp-units "
+                           "(linear scale only; default: 0)")
   parser.add_argument("--no-trackers", dest="no_trackers", action="store_true",
                       help="Disable tracker overlays on all 2-D slice plots")
   parser.add_argument("--no-tracker-marker", dest="no_tracker_marker", action="store_true",
@@ -2282,9 +2331,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                       help="Read data from output-XXXX subdirs of simpath [default]; "
                            "--no-batchtools reads it directly from simpath")
   parser.add_argument("--sections", nargs="+", default=None, type=parse_section_spec,
-                      metavar="SECTION[=VMIN,VMAX,CMAP]",
-                      help="Which sections to run, with optional colorbar limits and "
-                           "colormap, e.g. density=1e6,1e15,inferno s00=,,plasma "
+                      metavar="SECTION[=VMIN,VMAX,CMAP,SCALE]",
+                      help="Which sections to run, with optional colorbar limits, "
+                           "colormap and scale (log or lin), e.g. density=1e6,1e15,inferno "
+                           "s00=,,plasma temperature=0.5,50,inferno,log "
                            "(default: [sections] of --config, else all)")
   parser.add_argument("--units", default="cgs",
                       choices=["code", "cgs", "ngs"],
@@ -2317,6 +2367,8 @@ def main(argv: list[str] | None = None) -> None:
     batchtools=args.batchtools,
     units=args.units,
     time_units=args.time_units,
+    temp_units=args.temp_units,
+    temp_offset=args.temp_offset,
     plane=args.plane,
     companion=args.companion,
     plot_contours=args.plot_contours,

@@ -142,6 +142,8 @@ if __name__ == '__main__':
     batchtools=batch,
     units=get_opt(cp["plotter"], "units", str, default="cgs"),
     time_units=get_opt(cp["plotter"], "time_units", str, default="ms"),
+    temp_units=get_opt(cp["plotter"], "temp_units", str, default="MeV"),
+    temp_offset=get_opt(cp["plotter"], "temp_offset", float, default=0.0),
     plane=get_opt(cp["plotter"], "plane", str, default="xy"),
     companion=get_opt(cp["plotter"], "companion", str, default="xz"),
     plot_contours=get_opt(cp["plotter"], "plot_contours", bool, default=False),
